@@ -1,0 +1,146 @@
+{
+  "event": [
+    {
+      "id": 1,
+      "info": {
+        "day": "10 December 2026",
+        "fee": "Free registration",
+        "brief": "Aarambh 2.0 is a software-only hackathon for young innovators at Deen Dayal Upadhyaya Gorakhpur University. Select one of three future-facing problem statements, develop a working prototype, and demonstrate how technology can protect, empower, and prepare society for tomorrow.",
+        "email": "techsphere6174@gmail.com",
+        "phone": "+919236848060",
+        "title": "Aarambh 2.0",
+        "venue": "IET, DDUGU",
+        "awards": [
+          "The Dawnbringers",
+          "The Survivors",
+          "The Last Hope"
+        ],
+        "unstop": "https://unstop.com/p/aarambh-20-build-what-saves-tomorrow-techsphere-technical-community-at-ddugu-1834355",
+        "contact": "Divyansh Patel",
+        "rewards": "Registration is free. Each shortlisted team pays ₹200 to confirm its place at the final. The top three teams receive trophies, goodies, and certificates. Every shortlisted participant who attends and completes the hackathon receives an e-certificate.",
+        "tagline": "Build what saves tomorrow.",
+        "deadline": "2026-12-03T23:59:33+05:30",
+        "timeline": [
+          {
+            "body": "Form a team of five, select your problem statement, and submit a presentation of up to five slides on Unstop.",
+            "date": "30 Nov — 03 Dec",
+            "time": "CLOSES 23:59 IST",
+            "title": "Registration & idea submission"
+          },
+          {
+            "body": "Selected teams are announced after the idea review. Confirm your place at the offline final with the ₹200 team fee.",
+            "date": "05 Dec 2026",
+            "time": "12:00 IST",
+            "title": "Shortlist announcement"
+          },
+          {
+            "body": "Build, demonstrate, and present your working software to the faculty judging panel at IET, DDUGU, Gorakhpur.",
+            "date": "10 Dec 2026",
+            "time": "10:00 IST",
+            "title": "Hackathon day"
+          }
+        ],
+        "organizer": "IET TechSphere · Deen Dayal Upadhyaya Gorakhpur University",
+        "team_size": "5 members",
+        "description": "A software hackathon by IET TechSphere, DDUGU. Face real-world threats with code, creativity, and a squad of five.",
+        "eligibility": "First- and second-year BTech students participate in teams of exactly five. The Unstop registration lists Deen Dayal Upadhyaya Gorakhpur University as the eligible institution. Check the official application for institution and profile eligibility.",
+        "shortlisting": "The team leader selects one problem statement and submits a PPT of no more than five slides. Explain the problem, features, technical approach, proposed stack, feasibility, and impact. Unstop accepts PPTX or PDF, up to 50 MB; the event brief also allows an optional concept video. Reviewers assess innovation, problem understanding, feasibility, impact, and presentation. Shortlisted teams build and demonstrate their software on site before faculty judges, with a live event leaderboard."
+      }
+    }
+  ],
+  "tracks": [
+    {
+      "id": 1,
+      "title": "Digital Reality",
+      "subtitle": "The collapse of truth",
+      "body": "In a world where deepfakes, AI-generated media, manipulated images, fabricated news, and digital deception can trigger chaos, build a system that helps people verify digital content, identify falsifications, and distinguish credible information from manipulated reality.",
+      "image": "/art/reality.webp",
+      "tag": "Information integrity",
+      "color": "green"
+    },
+    {
+      "id": 2,
+      "title": "Digital Guardian",
+      "subtitle": "The threat within",
+      "body": "Develop a discreet digital safety solution for women facing threatening situations, enabling covert SOS activation, secure location sharing, emergency communication, and intelligent escalation without alerting the threat.",
+      "image": "/art/guardian.webp",
+      "tag": "Personal safety",
+      "color": "amber"
+    },
+    {
+      "id": 3,
+      "title": "Digital Survivor",
+      "subtitle": "The silence of networks",
+      "body": "When communication networks collapse during a catastrophe, build an offline-first communication system that enables people to exchange, relay, and deliver critical emergency messages without depending on the internet or cellular connectivity.",
+      "image": "/art/survivor.webp",
+      "tag": "Resilient networks",
+      "color": "blue"
+    }
+  ],
+  "posts": [
+    {
+      "kind": "Media",
+      "title": "Aarambh 2.0 / Official event poster",
+      "body": "The event cover from the IET TechSphere Unstop media kit. Hackathon day: 10 December 2026. Registration closes on 3 December; shortlisted teams are announced on 5 December.",
+      "image": "/art/cover.webp",
+      "link": "https://d8it4huxumps7.cloudfront.net/uploads/images/opportunity/gallery/6b0c412405aed_01_cover.png",
+      "created_at": "2026-12-01T17:20:43.291384+00:00"
+    },
+    {
+      "kind": "Media",
+      "title": "Three crises. Three missions.",
+      "body": "The official problem statement index. Choose Digital Reality, Digital Guardian, or Digital Survivor for your team’s idea submission.",
+      "image": "/art/prizes.webp",
+      "link": "https://d8it4huxumps7.cloudfront.net/uploads/images/opportunity/gallery/6b0c4123d12f1_02_top3.png",
+      "created_at": "2026-12-01T17:20:43.291384+00:00"
+    },
+    {
+      "kind": "Media",
+      "title": "PS 01 / Digital Reality",
+      "body": "Official problem statement artwork: The collapse of truth. Source: IET TechSphere’s Unstop gallery.",
+      "image": "/art/mission-1.webp",
+      "link": "https://d8it4huxumps7.cloudfront.net/uploads/images/opportunity/gallery/6b0c41214c3d2_03_ps_01.png",
+      "created_at": "2026-12-01T17:20:43.291384+00:00"
+    },
+    {
+      "kind": "Media",
+      "title": "PS 02 / Digital Guardian",
+      "body": "Official problem statement artwork: The threat within. Source: IET TechSphere’s Unstop gallery.",
+      "image": "/art/mission-2.webp",
+      "link": "https://d8it4huxumps7.cloudfront.net/uploads/images/opportunity/gallery/6b0c411bc6876_04_ps_02.png",
+      "created_at": "2026-12-01T17:20:43.291384+00:00"
+    },
+    {
+      "kind": "Media",
+      "title": "PS 03 / Digital Survivor",
+      "body": "Official problem statement artwork: The silence of networks. Source: IET TechSphere’s Unstop gallery.",
+      "image": "/art/mission-3.webp",
+      "link": "https://d8it4huxumps7.cloudfront.net/uploads/images/opportunity/gallery/6b0c411f05092_05_ps_03.png",
+      "created_at": "2026-12-01T17:20:43.291384+00:00"
+    },
+    {
+      "kind": "Article",
+      "title": "The road to the final",
+      "body": "From the idea round to the judging desk, here is how the competition works.\n\nRegister a squad of five first- or second-year BTech students. Choose one problem statement and have your team leader submit a five-slide presentation by 3 December 2026, 23:59 IST.\n\nThe panel reviews innovation, understanding of the problem, feasibility, impact, and the presentation itself. The shortlist is scheduled for 5 December at noon IST. Initial registration is free; shortlisted teams pay ₹200 per team to confirm attendance.\n\nOn 10 December, meet at the Institute of Engineering and Technology, DDUGU, for the offline software hackathon. Build your prototype and present it to faculty judges. The three podium teams receive trophies, goodies, and certificates. Shortlisted participants who attend and complete the event receive e-certificates.",
+      "image": "",
+      "link": "https://unstop.com/p/aarambh-20-build-what-saves-tomorrow-techsphere-technical-community-at-ddugu-1834355",
+      "created_at": "2026-12-01T17:20:43.291384+00:00"
+    },
+    {
+      "kind": "Article",
+      "title": "Five slides that make your idea count",
+      "body": "A field guide to the proposal, built around the official five-slide limit.\n\n01 / The problem. Name the real person your software helps. Explain the failure your chosen problem statement asks you to address.\n\n02 / The solution. Draw the journey from the moment a user needs help to the outcome your product delivers.\n\n03 / Key features. Select a small set of features that can be demonstrated as working software, rather than a long list of future promises.\n\n04 / The architecture. Show the components, proposed stack, data boundaries, and what will still work when assumptions fail.\n\n05 / Feasibility and impact. Define one useful test for your prototype. State what success looks like and where the limitations are.\n\nThis slide sequence is an editorial suggestion, not an additional event rule. The official brief requires problem understanding, features, technical approach, feasibility, and impact in no more than five slides.",
+      "image": "",
+      "link": "https://unstop.com/p/aarambh-20-build-what-saves-tomorrow-techsphere-technical-community-at-ddugu-1834355",
+      "created_at": "2026-12-01T17:20:43.291384+00:00"
+    },
+    {
+      "kind": "Social",
+      "title": "The call for builders",
+      "body": "Three crises. Three missions. Aarambh 2.0 brings teams of five together to build what saves tomorrow.\n\nPick your track: Digital Reality, Digital Guardian, or Digital Survivor. Submit your five-slide proposal on Unstop by 3 December 2026. The offline final takes place on 10 December at IET, DDUGU.\n\nShare this event announcement with your squad.\n\n#Aarambh2 #IETTechSphere #BuildWhatSavesTomorrow",
+      "image": "",
+      "link": "https://unstop.com/p/aarambh-20-build-what-saves-tomorrow-techsphere-technical-community-at-ddugu-1834355",
+      "created_at": "2026-12-01T17:20:43.291384+00:00"
+    }
+  ]
+}

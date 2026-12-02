@@ -1,0 +1,21 @@
+# Runtime credentials must come from Vercel's encrypted project environment.
+.env
+.env.*
+**/.env
+**/.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+.git
+.agon-env
+.vercel
+uploads
+node_modules
+dist
+dist-ssr
+artifacts
+coverage
+*.log
+*.tsbuildinfo
+.DS_Store

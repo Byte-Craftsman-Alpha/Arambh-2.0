@@ -1,0 +1,25 @@
+// Offline crypto, layout, QR and PDF regression checks. Does not read .env or access a real project.
+import assert from 'node:assert/strict';
+import {randomBytes,randomUUID} from 'node:crypto';
+import {inflateSync} from 'node:zlib';
+import QRCode from 'qrcode';
+import jsQR from 'jsqr';
+import {PDFDocument,PDFName,PDFRawStream} from 'pdf-lib';
+process.env.SUPABASE_SERVICE_ROLE_KEY=randomBytes(32).toString('hex');
+process.env.NEXT_PUBLIC_SUPABASE_URL='https://isolated-render.invalid';
+const requestURL=x=>typeof x==='string'?x:x.url||x.href;
+globalThis.fetch=async req=>{assert.equal(new URL(requestURL(req)).hostname,'isolated-render.invalid');assert.equal(new URL(requestURL(req)).pathname,'/rest/v1/ar_designs');return new Response('[]',{headers:{'content-type':'application/json'}})};
+const {seal,open,sealBytes,openBytes}=await import('../api/_lib/vault.js');
+const {defaults,validateLayout,certificatePDF,printPDF}=await import('../api/_lib/credentials.js');
+const p={id:randomUUID(),name:'Ari Vale',username:'fixture.pilot',team:'Nightwatch',teamId:'QA-001',year:'2',demo:true};
+const opaque=seal([p.id,'nonce'],'gate-qr/v1');assert.deepEqual(open(opaque,'gate-qr/v1'),[p.id,'nonce']);assert(!opaque.includes(p.id));assert.throws(()=>open(opaque,'another-purpose'));const changed=Buffer.from(opaque.slice(3),'base64url');changed[changed.length-1]^=1;assert.throws(()=>open('v1.'+changed.toString('base64url'),'gate-qr/v1'));assert.throws(()=>open(opaque+'!','gate-qr/v1'));console.log('PASS encrypted claims: round-trip; altered bytes, noncanonical encodings and wrong context rejected.');
+const raw=Buffer.from('Private credential file fixture');const enc=sealBytes(raw,'file/1');assert(!enc.includes(raw));assert(openBytes(enc,'file/1').equals(raw));assert.throws(()=>openBytes(enc,'file/2'));enc[enc.length-1]^=1;assert.throws(()=>openBytes(enc,'file/1'));console.log('PASS sealed file storage: exact bytes recovered; changed ciphertext rejected.');
+for(const kind of ['pass','certificate']){const d=defaults(kind);assert.deepEqual(validateLayout(kind,d),d);const bad=structuredClone(d);bad.qr.x=d.width;assert.throws(()=>validateLayout(kind,bad));bad.qr=d.qr;bad.fields.name.color='not-a-colour';assert.throws(()=>validateLayout(kind,bad));}console.log('PASS pass/certificate layout bounds and typography validation.');
+const text='AR2P:'+opaque;const matrix=QRCode.create(text,{errorCorrectionLevel:'M'}).modules;const side=(matrix.size+8)*6,px=new Uint8ClampedArray(side*side*4);for(let y=0;y<side;y++)for(let x=0;x<side;x++){const row=Math.floor(y/6)-4,col=Math.floor(x/6)-4;const v=row>=0&&col>=0&&row<matrix.size&&col<matrix.size&&matrix.get(row,col)?0:255;const n=(y*side+x)*4;px[n]=px[n+1]=px[n+2]=v;px[n+3]=255;}assert.equal(jsQR(px,side,side)?.data,text);console.log('PASS the QR encoder and camera/image decoder round-trip an authentic encrypted pass.');
+const checkPaper=(pdf,w,h)=>{const page=pdf.getPage(0);assert.equal(pdf.getPageCount(),1);assert(Math.abs(page.getWidth()*25.4/72-w)<.001);assert(Math.abs(page.getHeight()*25.4/72-h)<.001);};
+for(const k of ['pass','certificate']){const l=defaults(k),safe=k==='pass'?42:76;const boxes=[...Object.values(l.fields),l.footer].map(f=>({x:f.x,y:f.y,w:f.width,h:f.size}));boxes.push({x:l.qr.x,y:l.qr.y,w:l.qr.size,h:l.qr.size});for(const [i,r] of boxes.entries()){assert(r.x>=safe&&r.y>=safe&&r.x+r.w<=l.width-safe&&r.y+r.h<=l.height-safe,'Default layer must be inside the print-safe area.');for(const s of boxes.slice(i+1))assert(r.x+r.w<=s.x||s.x+s.w<=r.x||r.y+r.h<=s.y||s.y+s.h<=r.y,'Default text/QR zones overlap.');}}
+checkPaper(await PDFDocument.load(await printPDF('pass',p,'SIMULATION ACCESS',text,'PASS-TEST')),85.6,53.98);
+const code='AR2-'+randomBytes(10).toString('hex').toUpperCase();const token=seal(p.username,'test-cert/'+code),url='https://verification.invalid/#verify?code='+code+'&username='+token;const bytes=await certificatePDF(p,'Sample participation credential',url,code);assert.equal(bytes.subarray(0,5).toString(),'%PDF-');assert(bytes.length<2500000);const pdf=await PDFDocument.load(bytes);checkPaper(pdf,297,210);let decoded=false;
+console.log('PASS exact CR80 and A4 landscape PDF trim sizes, inset default text and non-overlapping QR/verification zones.');
+for(const [,o] of pdf.context.enumerateIndirectObjects()){if(!(o instanceof PDFRawStream)||String(o.dict.get(PDFName.of('Subtype')))!=='/Image'||String(o.dict.get(PDFName.of('Filter')))!=='/FlateDecode'||String(o.dict.get(PDFName.of('ColorSpace')))!=='/DeviceRGB')continue;const w=Number(String(o.dict.get(PDFName.of('Width')))),h=Number(String(o.dict.get(PDFName.of('Height'))));const rgb=inflateSync(o.getContents()),rgba=new Uint8ClampedArray(w*h*4);for(let i=0;i<w*h;i++){rgba[i*4]=rgb[i*3];rgba[i*4+1]=rgb[i*3+1];rgba[i*4+2]=rgb[i*3+2];rgba[i*4+3]=255;}if(jsQR(rgba,w,h)?.data===url)decoded=true;}
+assert(decoded,'The actual embedded PDF QR must decode to the bound verification URL.');console.log('PASS server-rendered PDF, bundled fonts, document dimensions, file budget and embedded verification QR.');
