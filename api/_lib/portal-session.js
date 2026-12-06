@@ -1,6 +1,6 @@
 import {randomBytes,createHash} from 'node:crypto';
 import {createClient} from '@supabase/supabase-js';
-import db from '../db-client.js';
+import db from './db-client.js';
 import {open,seal,storeTeam} from './vault.js';
 
 const COOKIE='__Host-aarambh';

@@ -1,4 +1,4 @@
-import db from "./db-client.js";
+import db from "../_lib/db-client.js";
 import {
   randomUUID,
   createHash,
@@ -7,12 +7,12 @@ import {
   sign,
   verify,
 } from "node:crypto";
-import { cors, auth, take, done, fail, text } from "./_lib/access.js";
-import { seal, open, sealBytes, openBytes } from "./_lib/vault.js";
-import {BUCKET,backgroundBytes} from './_lib/credentials.js';
-import {assignRecipients,prepareAssigned} from './_lib/award-assignments.js';
-import {currentRecords,describeAward,ownersFor} from './_lib/award-slots.js';
-import {DEMO_ID} from './_lib/portal-session.js';
+import { cors, auth, take, done, fail, text } from "../_lib/access.js";
+import { seal, open, sealBytes, openBytes } from "../_lib/vault.js";
+import {BUCKET,backgroundBytes} from '../_lib/credentials.js';
+import {assignRecipients,prepareAssigned} from '../_lib/award-assignments.js';
+import {currentRecords,describeAward,ownersFor} from '../_lib/award-slots.js';
+import {DEMO_ID} from '../_lib/portal-session.js';
 const SAMPLE_DIGEST='f991b081f534d9321613aa41982b7716c5357511ea852ab085de019a0c096280';
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 const payload = (c) =>

@@ -1,8 +1,8 @@
-import db from "./db-client.js";
+import db from "../_lib/db-client.js";
 import { randomBytes, randomUUID } from "node:crypto";
-import { auth, cors, take, fail, done } from "./_lib/access.js";
-import { open, seal } from "./_lib/vault.js";
-import { holder, loadTeam, design, viewDesign, printPDF } from "./_lib/credentials.js";
+import { auth, cors, take, fail, done } from "../_lib/access.js";
+import { open, seal } from "../_lib/vault.js";
+import { holder, loadTeam, design, viewDesign, printPDF } from "../_lib/credentials.js";
 const prefix = "AR2P:";
 const make = () => ({
   nonce: randomBytes(12).toString("base64url"),

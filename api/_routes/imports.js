@@ -1,18 +1,18 @@
-import db from "./db-client.js";
+import db from "../_lib/db-client.js";
 import { randomUUID } from "node:crypto";
-import { auth, cors, done, fail, take, text, link } from "./_lib/access.js";
-import { readTeam, storeTeam } from "./_lib/vault.js";
+import { auth, cors, done, fail, take, text, link } from "../_lib/access.js";
+import { readTeam, storeTeam } from "../_lib/vault.js";
 import {
   addRef,
   cleanCode,
   codeValid,
   fallbackCode,
-} from "./_lib/credentials.js";
+} from "../_lib/credentials.js";
 import {
   DEMO_ID,
   ADMIN_USERNAME,
   DEMO_USERNAME,
-} from "./_lib/portal-session.js";
+} from "../_lib/portal-session.js";
 import participants from "./participants.js";
 import results from "./results.js";
 import posts from "./posts.js";

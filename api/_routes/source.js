@@ -1,5 +1,5 @@
-import './db-client.js';
-import {auth,cors,done,fail} from './_lib/access.js';
+import '../_lib/db-client.js';
+import {auth,cors,done,fail} from '../_lib/access.js';
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 

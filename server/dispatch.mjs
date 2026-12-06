@@ -1,17 +1,17 @@
 // Vercel packages the resource handlers and the admin handoff into one Node function.
 // Keep imports static and allowlisted; client input never becomes an import path.
 const routes=new Map([
-  ['event',()=>import('../api/event.js')],
-  ['session',()=>import('../api/session.js')],
-  ['teams',()=>import('../api/teams.js')],
-  ['participants',()=>import('../api/participants.js')],
-  ['posts',()=>import('../api/posts.js')],
-  ['results',()=>import('../api/results.js')],
-  ['certificates',()=>import('../api/certificates.js')],
-  ['source',()=>import('../api/source.js')],
-  ['passes',()=>import('../api/passes.js')],
-  ['designs',()=>import('../api/designs.js')],
-  ['imports',()=>import('../api/imports.js')],
+  ['event',()=>import('../api/_routes/event.js')],
+  ['session',()=>import('../api/_routes/session.js')],
+  ['teams',()=>import('../api/_routes/teams.js')],
+  ['participants',()=>import('../api/_routes/participants.js')],
+  ['posts',()=>import('../api/_routes/posts.js')],
+  ['results',()=>import('../api/_routes/results.js')],
+  ['certificates',()=>import('../api/_routes/certificates.js')],
+  ['source',()=>import('../api/_routes/source.js')],
+  ['passes',()=>import('../api/_routes/passes.js')],
+  ['designs',()=>import('../api/_routes/designs.js')],
+  ['imports',()=>import('../api/_routes/imports.js')],
 ]);
 export default async function dispatch(req,res){
   res.setHeader('Cache-Control','private, no-store, max-age=0');
@@ -19,7 +19,7 @@ export default async function dispatch(req,res){
   res.setHeader('X-Aarambh-Runtime','shared-node');
   const url=new URL(req.url||'/', 'http://localhost');
   const path=url.pathname.match(/^\/api\/([a-z]+)\/?$/)?.[1];
-  const name=routes.has(path)?path:req.query?.__resource||url.searchParams.get('__resource');
+  const name=routes.has(path)?path:req.query?.__resource||req.query?.resource||url.searchParams.get('__resource');
   const load=routes.get(name);
   if(!load)return res.status(404).json({error:'Unknown API resource.'});
   if(!['GET','POST','PUT','DELETE','OPTIONS'].includes(req.method))return res.status(405).json({error:'Method not allowed.'});

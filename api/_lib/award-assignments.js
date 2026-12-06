@@ -1,4 +1,4 @@
-import db from "../db-client.js";
+import db from "./db-client.js";
 import { randomUUID, createHash, sign } from "node:crypto";
 import { chooseAward, currentSlots, slotId, slotRow } from "./award-slots.js";
 import { fail, take } from "./access.js";

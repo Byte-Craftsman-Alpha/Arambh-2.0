@@ -1,8 +1,8 @@
-import db from "./db-client.js";
-import { cors, auth, take, fail, done, text, link } from "./_lib/access.js";
-import { storeTeam, readTeam, open } from "./_lib/vault.js";
-import { DEMO_ID } from './_lib/portal-session.js';
-import {fallbackCode} from './_lib/credentials.js';
+import db from "../_lib/db-client.js";
+import { cors, auth, take, fail, done, text, link } from "../_lib/access.js";
+import { storeTeam, readTeam, open } from "../_lib/vault.js";
+import { DEMO_ID } from '../_lib/portal-session.js';
+import {fallbackCode} from '../_lib/credentials.js';
 export default async function handler(req, res) {
   if (cors(req, res)) return;
   try {

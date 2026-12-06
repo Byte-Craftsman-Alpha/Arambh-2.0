@@ -1,5 +1,5 @@
-import db from "./db-client.js";
-import { cors, auth, take, done, fail, text, link } from "./_lib/access.js";
+import db from "../_lib/db-client.js";
+import { cors, auth, take, done, fail, text, link } from "../_lib/access.js";
 import { randomUUID } from "node:crypto";
 export default async function handler(req, res) {
   if (cors(req, res)) return;

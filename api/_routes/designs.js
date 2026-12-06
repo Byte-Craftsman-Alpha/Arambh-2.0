@@ -1,5 +1,5 @@
-import db from "./db-client.js";
-import { cors, auth, done, fail } from "./_lib/access.js";
+import db from "../_lib/db-client.js";
+import { cors, auth, done, fail } from "../_lib/access.js";
 import {
   design,
   viewDesign,
@@ -7,8 +7,8 @@ import {
   backgroundBytes,
   holder,
   loadTeam,
-} from "./_lib/credentials.js";
-import { DEMO_ID } from "./_lib/portal-session.js";
+} from "../_lib/credentials.js";
+import { DEMO_ID } from "../_lib/portal-session.js";
 export default async function handler(req, res) {
   if (cors(req, res)) return;
   try {

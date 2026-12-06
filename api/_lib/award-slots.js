@@ -1,4 +1,4 @@
-import db from "../db-client.js";
+import db from "./db-client.js";
 import { createHmac } from "node:crypto";
 import { fail, take } from "./access.js";
 import { open, seal, readTeam } from "./vault.js";

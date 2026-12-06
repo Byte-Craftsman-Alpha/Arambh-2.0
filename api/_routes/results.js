@@ -1,7 +1,7 @@
-import db from "./db-client.js";
-import { cors, auth, take, done, fail, text } from "./_lib/access.js";
-import { seal, open } from "./_lib/vault.js";
-import {DEMO_ID} from './_lib/portal-session.js';
+import db from "../_lib/db-client.js";
+import { cors, auth, take, done, fail, text } from "../_lib/access.js";
+import { seal, open } from "../_lib/vault.js";
+import {DEMO_ID} from '../_lib/portal-session.js';
 export default async function handler(req, res) {
   if (cors(req, res)) return;
   try {

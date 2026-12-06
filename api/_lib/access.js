@@ -1,4 +1,4 @@
-import db from "../db-client.js";
+import db from "./db-client.js";
 import {resolveSession,requireWriteOrigin,STAFF_ID} from './portal-session.js';
 export function cors(req, res) {
   res.setHeader("Access-Control-Allow-Origin", "*");

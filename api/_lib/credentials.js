@@ -1,4 +1,4 @@
-import db from "../db-client.js";
+import db from "./db-client.js";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";

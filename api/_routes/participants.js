@@ -1,9 +1,9 @@
-import db from './db-client.js';
+import db from '../_lib/db-client.js';
 import { randomUUID } from 'node:crypto';
-import { auth,cors,done,fail,take,text } from './_lib/access.js';
-import { readTeam,storeTeam } from './_lib/vault.js';
-import { DEMO_ID, ADMIN_USERNAME, DEMO_USERNAME } from './_lib/portal-session.js';
-import {addRef,fallbackCode,cleanCode,codeValid} from './_lib/credentials.js';
+import { auth,cors,done,fail,take,text } from '../_lib/access.js';
+import { readTeam,storeTeam } from '../_lib/vault.js';
+import { DEMO_ID, ADMIN_USERNAME, DEMO_USERNAME } from '../_lib/portal-session.js';
+import {addRef,fallbackCode,cleanCode,codeValid} from '../_lib/credentials.js';
 
 const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(v);
 const participant=(b)=>{

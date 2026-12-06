@@ -1,7 +1,7 @@
-import db from "./db-client.js";
-import { cors, take, done, auth } from "./_lib/access.js";
-import {updateEvent} from './_lib/event-settings.js';
-import { open } from "./_lib/vault.js";
+import db from "../_lib/db-client.js";
+import { cors, take, done, auth } from "../_lib/access.js";
+import {updateEvent} from '../_lib/event-settings.js';
+import { open } from "../_lib/vault.js";
 export default async function handler(req, res) {
   if (cors(req, res)) return;
   try {
