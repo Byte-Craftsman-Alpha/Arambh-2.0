@@ -11,6 +11,7 @@ import {
   fallbackCode,
   createPassRecord,
 } from "../_lib/credentials.js";
+import { broadcastScreenEvent } from "../_lib/screen-broadcast.js";
 import { DEMO_ID } from "../_lib/portal-session.js";
 
 const prefix = "AR2P:";
@@ -222,6 +223,18 @@ export default async function handler(req, res) {
         take(r);
       }
       invalidatePrefix("scanner:");
+      await broadcastScreenEvent("checkin", {
+        kind: undo ? "checkout" : "checkin",
+        teamId: b.team_id,
+        teamCode: t.team_code,
+        teamName: t.name,
+        track: t.ar_tracks?.title || "",
+        memberId: member.id,
+        memberName: member.name,
+        memberYear: member.year,
+        serial: g.serial,
+        checkedInAt: g.checkedIn,
+      });
       return res.json({
         ok: true,
         team_id: b.team_id,
@@ -295,6 +308,25 @@ export default async function handler(req, res) {
         }),
       );
       invalidatePrefix("scanner:");
+      const checkedNames = targets
+        .filter((_, idx) => updated[idx]?.ok && updated[idx]?.checkedIn)
+        .map((m) => m.name);
+      if (checkedNames.length) {
+        await broadcastScreenEvent("checkin", {
+          kind: "checkin_team",
+          teamId: b.team_id,
+          teamCode: t.team_code,
+          teamName: t.name,
+          track: t.ar_tracks?.title || "",
+          memberName:
+            checkedNames.length === 1
+              ? checkedNames[0]
+              : `${checkedNames[0]} + ${checkedNames.length - 1} teammates`,
+          count: checkedNames.length,
+          memberIds: updated.filter((u) => u.ok).map((u) => u.member_id),
+          checkedInAt: now,
+        });
+      }
       return res.json({ ok: true, team_id: b.team_id, updated });
     }
 
@@ -350,6 +382,20 @@ export default async function handler(req, res) {
       if (!changed) fail(409, "Pass changed; scan it again.");
       passMap.set(id, { raw: { ...p, payload: seal(g, "pass/" + id) }, data: g });
       invalidatePrefix("scanner:");
+      if (b.action === "checkin") {
+        await broadcastScreenEvent("checkin", {
+          kind: "checkin",
+          teamId: p.team_id,
+          teamCode: t.team_code,
+          teamName: t.name,
+          track: t.ar_tracks?.title || "",
+          memberId: person.id,
+          memberName: person.name,
+          memberYear: person.year,
+          serial: g.serial,
+          checkedInAt: g.checkedIn,
+        });
+      }
     }
 
     return res.json({

@@ -14,6 +14,7 @@ import {
   Command,
   ArrowRight,
   BookOpen,
+  Monitor,
 } from "lucide-react";
 import { api, go, msg } from "./lib/client";
 import type { Hub, Track, PortalUser } from "./lib/client";
@@ -31,12 +32,14 @@ import {
 } from "./components/Public";
 import { Portal } from "./components/Account";
 import { Organizer } from "./components/Organizer";
+import { SmartScreen } from "./components/SmartScreen";
 import { MotionControl, DotGridBackdrop } from "./components/UniverseMotion";
 const names: Record<string, string> = {
   overview: "Overview",
   tracks: "Tracks",
   timeline: "Timeline",
   community: "Community",
+  screen: "Live display",
   results: "Results",
   verify: "Verification",
   portal: "Participant portal",
@@ -45,7 +48,8 @@ const names: Record<string, string> = {
 };
 const route = () => {
   const h = location.hash.slice(1).split("?")[0];
-  if(h==='admin')return 'organizer';
+  if (h === "admin") return "organizer";
+  if (h === "live") return "screen";
   return h in names ? h : "overview";
 };
 export default function App() {
@@ -155,7 +159,7 @@ export default function App() {
             <div className="more-wrap">
               <button
                 aria-expanded={more}
-                className={["results", "verify"].includes(page) ? "active" : ""}
+                className={["results", "verify", "screen"].includes(page) ? "active" : ""}
                 onClick={() => setMore(!more)}
               >
                 More <ChevronDown size={12} />
@@ -168,6 +172,7 @@ export default function App() {
                     onClick={() => setMore(false)}
                   />
                   <div className="dropdown">
+                    <a href="#screen"><Monitor size={15}/> Live display</a>
                     <a href="#admin"><LockKeyhole size={15}/> Admin panel</a>
                     <a href="#results">
                       <Trophy size={15} /> Results
@@ -210,7 +215,7 @@ export default function App() {
           </nav>
         )}
       </header>
-      <main className="shell">
+      <main className={"shell" + (page === "screen" ? " screen-shell" : "")}>
         <div className="console-line">
           <span>
             <Command size={12} /> EVENT CONSOLE <ChevronRight size={10} />{" "}
@@ -269,11 +274,13 @@ export default function App() {
                           ? "Mission timeline"
                           : page === "community"
                             ? "Community transmissions"
-                            : page === "verify"
-                              ? "Credential verification"
-                              : page === "results"
-                                ? "The final podium"
-                                : names[page]
+                            : page === "screen"
+                              ? "Event day command display"
+                              : page === "verify"
+                                ? "Credential verification"
+                                : page === "results"
+                                  ? "The final podium"
+                                  : names[page]
                     }
                   />
                   {page === "tracks" ? (
@@ -305,6 +312,8 @@ export default function App() {
                     </>
                   ) : page === "community" ? (
                     <Community data={data} />
+                  ) : page === "screen" ? (
+                    <SmartScreen />
                   ) : page === "results" ? (
                     <Results data={data} />
                   ) : page === "verify" ? (
@@ -330,6 +339,9 @@ export default function App() {
                 <span className="mini">IET TECHSPHERE · DDUGU</span>
               </div>
               <div className="footer-links">
+                <a href="#screen">
+                  Live display <ArrowUpRight size={13} />
+                </a>
                 <a href="#results">
                   Event results <ArrowUpRight size={13} />
                 </a>

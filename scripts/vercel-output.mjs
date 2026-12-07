@@ -20,7 +20,7 @@ await json(join(out,'config.json'),{version:3,routes:[
   {src:'^/(.*)$',headers:{'X-Content-Type-Options':'nosniff','Referrer-Policy':'strict-origin-when-cross-origin','Permissions-Policy':'camera=(self), microphone=(), geolocation=()'},continue:true},
   {src:'^/assets/(.*)$',headers:{'Cache-Control':'public, max-age=31536000, immutable'},continue:true},
   {src:'^/(art|fonts|documents)/(.*)$',headers:{'Cache-Control':'public, max-age=3600, stale-while-revalidate=86400'},continue:true},
-  {src:'^/api/(event|session|teams|participants|posts|results|certificates|source|passes|designs|imports|scanner)/?$',dest:'/api/console?__resource=$1'},
+  {src:'^/api/(event|session|teams|participants|posts|results|certificates|source|passes|designs|imports|scanner|screen)/?$',dest:'/api/console?__resource=$1'},
   {src:'^/api/.*$',status:404},
   {src:'^/(?:\\.env(?:\\..*)?|\\.git(?:/.*)?|server(?:/.*)?|supabase(?:/.*)?|scripts(?:/.*)?|vercel\\.json)$',status:404},
   {handle:'filesystem'}

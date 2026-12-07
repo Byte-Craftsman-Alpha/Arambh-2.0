@@ -4,6 +4,7 @@ import { auth, cors, take, fail, done } from "../_lib/access.js";
 import { invalidatePrefix } from "../_lib/cache.js";
 import { open, seal } from "../_lib/vault.js";
 import { holder, loadTeam, design, viewDesign, printPDF, createPassRecord, eventMeta } from "../_lib/credentials.js";
+import { broadcastScreenEvent } from "../_lib/screen-broadcast.js";
 const prefix = "AR2P:";
 const read = (p) => open(p.payload, "pass/" + p.owner);
 export default async function handler(req, res) {
@@ -145,6 +146,20 @@ export default async function handler(req, res) {
       );
       if (!changed) fail(409, "Pass changed; scan it again.");
       invalidatePrefix("scanner:");
+      if (b.action === "checkin") {
+        await broadcastScreenEvent("checkin", {
+          kind: "checkin",
+          teamId: p.team_id,
+          teamCode: t.team_code,
+          teamName: t.name,
+          track: t.ar_tracks?.title || "",
+          memberId: person.id,
+          memberName: person.name,
+          memberYear: person.year,
+          serial: g.serial,
+          checkedInAt: g.checkedIn,
+        });
+      }
     }
     return res.json({
       person,

@@ -1,6 +1,7 @@
 import db from "../_lib/db-client.js";
 import { cors, auth, take, done, fail, text } from "../_lib/access.js";
 import { seal, open } from "../_lib/vault.js";
+import { broadcastScreenEvent } from "../_lib/screen-broadcast.js";
 import {DEMO_ID} from '../_lib/portal-session.js';
 export default async function handler(req, res) {
   if (cors(req, res)) return;
@@ -18,6 +19,7 @@ export default async function handler(req, res) {
       );
     if (req.method === "DELETE") {
       take(await db.from("ar_results").delete().eq("rank", b.rank));
+      await broadcastScreenEvent("results", { rank: b.rank });
       return res.json({ ok: true });
     }
     if (req.method !== "POST") return res.status(405).end();
@@ -50,7 +52,10 @@ export default async function handler(req, res) {
         .select()
         .single(),
     );
-    return res.status(201).json({ ...r, project: text(b.project) });
+    return res.status(201).json(await (async () => {
+      await broadcastScreenEvent("results", { rank });
+      return { ...r, project: text(b.project) };
+    })());
   } catch (e) {
     done(res, e);
   }
