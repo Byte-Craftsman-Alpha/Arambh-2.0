@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { auth, cors, take, fail, done } from "../_lib/access.js";
 import { invalidatePrefix } from "../_lib/cache.js";
 import { open, seal } from "../_lib/vault.js";
-import { holder, loadTeam, design, viewDesign, printPDF, createPassRecord } from "../_lib/credentials.js";
+import { holder, loadTeam, design, viewDesign, printPDF, createPassRecord, eventMeta } from "../_lib/credentials.js";
 const prefix = "AR2P:";
 const read = (p) => open(p.payload, "pass/" + p.owner);
 export default async function handler(req, res) {
@@ -11,7 +11,7 @@ export default async function handler(req, res) {
   try {
     const a = await auth(req, req.method !== "GET");
     if (req.method === "GET") {
-      const [designRecord, team, existingPass] = await Promise.all([
+      const [designRecord, team, existingPass, ev] = await Promise.all([
         design("pass"),
         loadTeam(a.teamId),
         db
@@ -19,6 +19,7 @@ export default async function handler(req, res) {
           .select("*")
           .eq("owner", a.user.id)
           .maybeSingle(),
+        eventMeta(),
       ]);
       const published = viewDesign("pass", designRecord);
       if (!published.enabled) {
@@ -58,10 +59,10 @@ export default async function handler(req, res) {
         fail(410, "This pass has expired. Contact the event desk.");
       const token=prefix+seal([a.user.id,g.nonce],'gate-qr/v1');
       const passTitle = person.demo
-        ? published.demoTitle || 'SIMULATION ACCESS'
+        ? 'SIMULATION ACCESS'
         : published.awardTitle || 'PARTICIPANT CLEARANCE';
       if(req.query.format==='pdf'){
-        const bytes=await printPDF('pass',person,passTitle,token,g.serial,null,{issued:g.issued,expires:g.expires});
+        const bytes=await printPDF('pass',person,passTitle,token,g.serial,null,{issued:g.issued,expires:g.expires},ev);
         res.setHeader('Content-Type','application/pdf');res.setHeader('Content-Disposition',`attachment; filename="${g.serial}.pdf"`);
         return res.status(200).send(bytes);
       }
@@ -72,7 +73,7 @@ export default async function handler(req, res) {
         expires: g.expires,
         checkedIn: g.checkedIn,
         token,
-        enabled:true,layout:published,
+        enabled:true,layout:published,event:ev,
       });
     }
     if (req.method !== "POST") fail(405, "Method not allowed.");

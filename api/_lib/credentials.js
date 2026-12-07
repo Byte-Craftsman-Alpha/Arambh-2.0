@@ -62,8 +62,22 @@ export function holder(t, id) {
     workspace: t.user_id,
     institution: t.college,
     track: t.ar_tracks?.title || "",
+    status: t.status || "",
     demo: Boolean(DEMO_ID && id === DEMO_ID),
   };
+}
+export async function eventMeta() {
+  return cached("event:meta", 30000, async () => {
+    const r = await db.from("ar_event").select("info").eq("id", 1).maybeSingle();
+    const info = r.data?.info || {};
+    return {
+      title: String(info.title || "Aarambh 2.0"),
+      day: String(info.day || ""),
+      venue: String(info.venue || ""),
+      organizer: String(info.organizer || ""),
+      tagline: String(info.tagline || ""),
+    };
+  });
 }
 const fontFiles = {
   Space: "spacebold.ttf",
@@ -72,6 +86,23 @@ const fontFiles = {
   Serif: "serif.ttf",
 };
 export const kinds = ["pass", "certificate"];
+export const DYNAMIC_SOURCES = [
+  "participant.name",
+  "participant.username",
+  "participant.year",
+  "credential.code",
+  "credential.issued",
+  "team.name",
+  "team.teamId",
+  "team.college",
+  "team.track",
+  "team.status",
+  "event.title",
+  "event.day",
+  "event.venue",
+  "event.organizer",
+  "event.tagline",
+];
 const layer = (x, y, size, color, font, width, extra = {}) => ({
   x,
   y,
@@ -80,8 +111,6 @@ const layer = (x, y, size, color, font, width, extra = {}) => ({
   font,
   width,
   visible: true,
-  shadow: false,
-  uppercase: false,
   ...extra,
 });
 function coordinate(key, fallback, max) {
@@ -105,41 +134,35 @@ export function defaults(kind) {
     width: w,
     height: h,
     paper: pass ? {label:'CR80 / PVC',widthMm:85.6,heightMm:53.98} : {label:'A4 landscape',widthMm:297,heightMm:210},
-    // Verification ID / proof band defaults inside the safe frame; fully configurable in studio.
+    // Verification ID / design proof band inside the printed frame; configurable in studio.
     footer: pass
-      ? layer(54, 566, 17, '#bfb0ab', 'Plex', 830, { align: 'left', format: '{code}' })
-      : layer(106, 1155, 18, '#c5b9b3', 'Plex', 1150, { align: 'left', format: '{code}' }),
+      ? layer(54, 566, 17, '#bfb0ab', 'Plex', 830, { align: 'left' })
+      : layer(106, 1155, 18, '#c5b9b3', 'Plex', 1150, { align: 'left' }),
     qr: {
       x: Math.min(w - size, coord("X", pass ? 704 : 1454, w)),
       y: Math.min(h - size, coord("Y", pass ? 274 : 813, h)),
       size,
       visible: true,
-      dark: "#102016",
-      light: "#ffffff",
-      margin: 4,
     },
     fields: pass
       ? {
-          name: layer(65, 326, 60, "#1c1113", "Serif", 565, { align: "left", format: "{name}" }),
-          team: layer(67, 417, 29, "#271313", "Space", 562, { align: "left", format: "{team}" }),
-          teamId: layer(54, 507, 18, "#cec1ba", "Plex", 335, { align: "left", format: "TEAM ID  /  {teamId}" }),
-          username: layer(400, 507, 18, "#cec1ba", "Plex", 267, { align: "left", format: "@{username}   ·   BTECH {year}" }),
-          award: layer(54, 249, 18, "#d8cdc5", "Plex", 580, { align: "left", format: "{title}" }),
-          institution: layer(54, 464, 15, "#cec1ba", "Plex", 580, { align: "left", visible: false, format: "{institution}" }),
-          track: layer(54, 214, 15, "#bafb8b", "Space", 580, { align: "left", visible: false, format: "{track}" }),
+          name: layer(65, 326, 60, "#1c1113", "Serif", 565, { align: "left" }),
+          team: layer(67, 417, 29, "#271313", "Space", 562, { align: "left" }),
+          teamId: layer(54, 507, 18, "#cec1ba", "Plex", 335, { align: "left" }),
+          username: layer(400, 507, 18, "#cec1ba", "Plex", 267, { align: "left" }),
+          award: layer(54, 249, 18, "#d8cdc5", "Plex", 580, { align: "left" }),
         }
       : {
-          name: layer(131, 535, 91, "#f3675e", "Serif", 1520, { align: "center", format: "{name}" }),
-          team: layer(191, 665, 38, "#d5cec8", "Serif", 1400, { align: "center", format: "{team}" }),
-          teamId: layer(188, 731, 19, "#afa6a1", "Plex", 670, { align: "right", format: "TEAM ID  /  {teamId}" }),
-          username: layer(925, 731, 19, "#afa6a1", "Plex", 660, { align: "left", format: "@{username}   ·   BTECH {year}" }),
-          award: layer(191, 348, 48, "#f0e9df", "Serif", 1400, { align: "center", format: "{title}" }),
-          institution: layer(191, 775, 22, "#bfb5ae", "Plex", 1220, { align: "center", visible: false, format: "{institution}" }),
-          track: layer(191, 435, 24, "#bafb8b", "Space", 1400, { align: "center", visible: false, format: "{track}" }),
+          name: layer(131, 535, 91, "#f3675e", "Serif", 1520, { align: "center" }),
+          team: layer(191, 665, 38, "#d5cec8", "Serif", 1400, { align: "center" }),
+          teamId: layer(188, 731, 19, "#afa6a1", "Plex", 670, { align: "right" }),
+          username: layer(925, 731, 19, "#afa6a1", "Plex", 660, { align: "left" }),
+          award: layer(191, 348, 48, "#f0e9df", "Serif", 1400, { align: "center" }),
         },
+    customFields: [],
   };
 }
-function validateFieldLayer(f, fallback, width, height, label) {
+function validateFieldLayer(f, width, height, label) {
   const integer = (v, min, max, lbl) => {
     if (!Number.isInteger(v) || v < min || v > max)
       fail(400, `${lbl} must be an integer from ${min} to ${max}.`);
@@ -151,22 +174,54 @@ function validateFieldLayer(f, fallback, width, height, label) {
     !/^#[a-f0-9]{6}$/i.test(f.color)
   )
     fail(400, "Choose a supported font and a six-digit text colour.");
-  const x = integer(f.x, 0, width - 20, label + " x"),
+  const x = integer(f.x, 0, width - 40, label + " x"),
     sz = integer(f.size, 8, 220, label + " font size");
-  const format =
-    f.format !== undefined ? String(f.format).slice(0, 120) : fallback.format;
-  return {
+  const out = {
     x,
     y: integer(f.y, 0, Math.max(0, height - sz), label + " y"),
     size: sz,
-    width: integer(f.width, 20, width - x, label + " width"),
+    width: integer(f.width, 40, width - x, label + " width"),
     font: f.font,
     color: f.color,
     align: ["left", "center", "right"].includes(f.align) ? f.align : "left",
     visible: f.visible !== false,
-    format,
-    shadow: Boolean(f.shadow),
-    uppercase: Boolean(f.uppercase),
+  };
+  if (f.prefix !== undefined && String(f.prefix).length > 0) {
+    out.prefix = String(f.prefix).slice(0, 60);
+  }
+  return out;
+}
+function validateCustomField(cf, width, height, index) {
+  if (!cf || typeof cf !== "object") fail(400, "Invalid custom field.");
+  const id = String(cf.id || "").trim();
+  if (!/^[a-z0-9_-]{3,40}$/i.test(id))
+    fail(400, `Custom field ${index + 1} needs a valid identifier.`);
+  const mode = cf.mode === "static" ? "static" : cf.mode === "dynamic" ? "dynamic" : null;
+  if (!mode) fail(400, "Custom field mode must be static or dynamic.");
+  let text = "";
+  let source = "";
+  if (mode === "static") {
+    text = String(cf.text || "").trim().slice(0, 120);
+    if (!text) fail(400, `Custom static field ${index + 1} requires text.`);
+  } else {
+    source = String(cf.source || "");
+    if (!DYNAMIC_SOURCES.includes(source))
+      fail(400, `Custom dynamic field ${index + 1} uses an unsupported attribute.`);
+  }
+  const base = validateFieldLayer(cf, width, height, `Custom field ${index + 1}`);
+  return {
+    id,
+    mode,
+    ...(mode === "static" ? { text } : { source }),
+    ...(base.prefix !== undefined ? { prefix: base.prefix } : {}),
+    x: base.x,
+    y: base.y,
+    size: base.size,
+    width: base.width,
+    font: base.font,
+    color: base.color,
+    align: base.align,
+    visible: base.visible,
   };
 }
 export function validateLayout(kind, input) {
@@ -189,18 +244,7 @@ export function validateLayout(kind, input) {
       : d.height;
   out.width = width;
   out.height = height;
-  if (input.paper && typeof input.paper === "object") {
-    const label = String(input.paper.label || "").trim().slice(0, 40) || d.paper.label;
-    const widthMm = Number(input.paper.widthMm);
-    const heightMm = Number(input.paper.heightMm);
-    if (!Number.isFinite(widthMm) || widthMm < 20 || widthMm > 1000 || !Number.isFinite(heightMm) || heightMm < 20 || heightMm > 1000)
-      fail(400, "Paper dimensions must be between 20 and 1000 mm.");
-    out.paper = {
-      label,
-      widthMm: Number(widthMm.toFixed(2)),
-      heightMm: Number(heightMm.toFixed(2)),
-    };
-  } else if (width !== d.width || height !== d.height) {
+  if (width !== d.width || height !== d.height) {
     const maxMm = pass ? 85.6 : 297;
     out.paper = {
       label: pass ? "Custom pass" : "Custom certificate",
@@ -216,63 +260,45 @@ export function validateLayout(kind, input) {
   }
   const size = integer(
     input.qr.size,
-    60,
-    Math.min(width, height) - 10,
+    120,
+    Math.min(width, height) - 20,
     "QR size",
   );
-  const qrDark = /^#[a-f0-9]{6}$/i.test(input.qr.dark || "") ? input.qr.dark : "#102016";
-  const qrLight = /^#[a-f0-9]{6}$/i.test(input.qr.light || "") ? input.qr.light : "#ffffff";
-  const qrMargin = input.qr.margin !== undefined ? integer(input.qr.margin, 0, 10, "QR margin") : 4;
   out.qr = {
-    size,
     x: integer(input.qr.x, 0, width - size, "QR x"),
     y: integer(input.qr.y, 0, height - size, "QR y"),
+    size,
     visible: input.qr.visible !== false,
-    dark: qrDark,
-    light: qrLight,
-    margin: qrMargin,
   };
   if (input.footer) {
-    out.footer = validateFieldLayer(input.footer, d.footer, width, height, "footer");
+    out.footer = validateFieldLayer(input.footer, width, height, "footer");
   } else if (width !== d.width || height !== d.height) {
     const sx = width / d.width,
       sy = height / d.height,
       s = Math.min(sx, sy);
     const fz = Math.max(8, Math.min(220, Math.round(d.footer.size * s)));
-    const fx = Math.min(Math.max(0, Math.round(d.footer.x * sx)), width - 20);
+    const fx = Math.min(Math.max(0, Math.round(d.footer.x * sx)), width - 40);
     const fy = Math.min(Math.max(0, Math.round(d.footer.y * sy)), height - fz);
-    const fw = Math.max(20, Math.min(width - fx, Math.round(d.footer.width * sx)));
+    const fw = Math.max(40, Math.min(width - fx, Math.round(d.footer.width * sx)));
     out.footer = { ...d.footer, x: fx, y: fy, size: fz, width: fw };
   }
   for (const k of Object.keys(d.fields)) {
-    const fallback = d.fields[k];
-    const supplied = input.fields[k];
-    if (!supplied && (k === "institution" || k === "track")) {
-      const sx = width / d.width,
-        sy = height / d.height,
-        s = Math.min(sx, sy);
-      const sz = Math.max(8, Math.min(220, Math.round(fallback.size * s)));
-      const x = Math.min(Math.max(0, Math.round(fallback.x * sx)), width - 20);
-      out.fields[k] = {
-        ...fallback,
-        x,
-        y: Math.min(Math.max(0, Math.round(fallback.y * sy)), height - sz),
-        size: sz,
-        width: Math.max(20, Math.min(width - x, Math.round(fallback.width * sx))),
-      };
-      continue;
-    }
-    out.fields[k] = validateFieldLayer(supplied, fallback, width, height, k);
+    out.fields[k] = validateFieldLayer(input.fields[k], width, height, k);
+  }
+  if (input.customFields !== undefined) {
+    if (!Array.isArray(input.customFields) || input.customFields.length > 12)
+      fail(400, "Add up to 12 custom fields.");
+    out.customFields = input.customFields.map((cf, i) =>
+      validateCustomField(cf, width, height, i),
+    );
   }
   return out;
 }
 function normalizeLayout(kind, layout) {
   const base = defaults(kind);
-  const fields = { ...base.fields };
+  const fields = {};
   for (const [k, fallback] of Object.entries(base.fields)) {
-    if (layout?.fields?.[k]) {
-      fields[k] = { ...fallback, ...layout.fields[k] };
-    }
+    fields[k] = { ...fallback, ...(layout?.fields?.[k] || {}) };
   }
   return {
     ...base,
@@ -281,6 +307,7 @@ function normalizeLayout(kind, layout) {
     footer: { ...base.footer, ...(layout?.footer || {}) },
     qr: { ...base.qr, ...(layout?.qr || {}) },
     fields,
+    customFields: Array.isArray(layout?.customFields) ? layout.customFields : [],
   };
 }
 export async function design(kind) {
@@ -296,21 +323,13 @@ export async function design(kind) {
       revision: '',
       enabled: false,
       awardTitle: kind === 'pass' ? 'PARTICIPANT CLEARANCE' : 'Certificate of participation',
-      demoTitle: kind === 'pass' ? 'SIMULATION ACCESS' : undefined,
       serialPrefix: kind === 'pass' ? 'PASS-' : undefined,
-      serialLength: kind === 'pass' ? 10 : undefined,
-      validDays: kind === 'pass' ? 90 : undefined,
-      proofFooter: 'DESIGN PROOF   //   SAMPLE DATA',
     };
     const saved=open(row.payload,'design/'+kind),old=saved.layout;
     if(old.edition===3)return {
       ...saved,
       awardTitle: saved.awardTitle || (kind === 'pass' ? 'PARTICIPANT CLEARANCE' : 'Certificate of participation'),
-      demoTitle: kind === 'pass' ? (saved.demoTitle || 'SIMULATION ACCESS') : undefined,
       serialPrefix: kind === 'pass' ? (saved.serialPrefix || 'PASS-') : undefined,
-      serialLength: kind === 'pass' ? (saved.serialLength || 10) : undefined,
-      validDays: kind === 'pass' ? (saved.validDays || 90) : undefined,
-      proofFooter: saved.proofFooter ?? 'DESIGN PROOF   //   SAMPLE DATA',
       layout: normalizeLayout(kind, old),
       revision: row.revision,
     };
@@ -343,11 +362,7 @@ export function viewDesign(kind, d) {
     revision: d.revision,
     enabled: pass ? (d.enabled ?? !!d.revision) : undefined,
     awardTitle: d.awardTitle || (pass ? "PARTICIPANT CLEARANCE" : "Certificate of participation"),
-    demoTitle: pass ? (d.demoTitle || "SIMULATION ACCESS") : undefined,
     serialPrefix: pass ? (d.serialPrefix || "PASS-") : undefined,
-    serialLength: pass ? (d.serialLength || 10) : undefined,
-    validDays: pass ? (d.validDays || 90) : undefined,
-    proofFooter: d.proofFooter ?? "DESIGN PROOF   //   SAMPLE DATA",
     custom: !!d.asset,
     background: d.asset
       ? "/api/designs?image=" + kind + "&v=" + encodeURIComponent(d.revision)
@@ -356,13 +371,11 @@ export function viewDesign(kind, d) {
 }
 export function createPassRecord(d, checkedIn = null) {
   const prefix = d?.serialPrefix || "PASS-";
-  const len = Math.max(6, Math.min(16, Number(d?.serialLength || 10)));
-  const validDays = Math.max(1, Math.min(3650, Number(d?.validDays || 90)));
   return {
     nonce: randomBytes(12).toString("base64url"),
-    serial: prefix + randomBytes(Math.ceil(len / 2)).toString("hex").slice(0, len).toUpperCase(),
+    serial: prefix + randomBytes(5).toString("hex").toUpperCase(),
     issued: new Date().toISOString(),
-    expires: new Date(Date.now() + validDays * 86400000).toISOString(),
+    expires: new Date(Date.now() + 90 * 86400000).toISOString(),
     revoked: false,
     checkedIn,
   };
@@ -406,21 +419,11 @@ export async function saveDesign(kind, b) {
   const defaultTitle = kind === 'pass' ? 'PARTICIPANT CLEARANCE' : 'Certificate of participation';
   const awardTitle=String(b.layout.awardTitle??cur.awardTitle??defaultTitle).trim();
   if(!awardTitle||awardTitle.length>150)fail(400,'Set a title of 1–150 characters.');
-  let demoTitle = cur.demoTitle || 'SIMULATION ACCESS';
   let serialPrefix = cur.serialPrefix || 'PASS-';
-  let serialLength = cur.serialLength || 10;
-  let validDays = cur.validDays || 90;
   if (kind === 'pass') {
-    demoTitle = String(b.layout.demoTitle ?? demoTitle).trim();
-    if (!demoTitle || demoTitle.length > 150) fail(400, 'Set a demo pass title of 1–150 characters.');
     serialPrefix = String(b.layout.serialPrefix ?? serialPrefix).trim().toUpperCase();
     if (!/^[A-Z0-9_-]{1,20}$/.test(serialPrefix)) fail(400, 'Pass ID prefix must be 1–20 letters, numbers, dashes or underscores.');
-    serialLength = b.layout.serialLength !== undefined ? Number(b.layout.serialLength) : serialLength;
-    if (!Number.isInteger(serialLength) || serialLength < 6 || serialLength > 16) fail(400, 'Pass ID random length must be 6–16 characters.');
-    validDays = b.layout.validDays !== undefined ? Number(b.layout.validDays) : validDays;
-    if (!Number.isInteger(validDays) || validDays < 1 || validDays > 3650) fail(400, 'Pass validity must be 1–3650 days.');
   }
-  const proofFooter = String(b.layout.proofFooter ?? cur.proofFooter ?? 'DESIGN PROOF   //   SAMPLE DATA').trim().slice(0, 120) || 'DESIGN PROOF   //   SAMPLE DATA';
   let asset = b.resetBackground ? null : cur.asset;
   let path;
   if (b.image) {
@@ -449,7 +452,7 @@ export async function saveDesign(kind, b) {
     asset = path;
   }
   const revision = randomUUID(),
-    payload = seal({ layout, asset, enabled, awardTitle, demoTitle, serialPrefix, serialLength, validDays, proofFooter }, "design/" + kind);
+    payload = seal({ layout, asset, enabled, awardTitle, serialPrefix }, "design/" + kind);
   let q = cur.revision
     ? db
         .from("ar_designs")
@@ -468,68 +471,61 @@ export async function saveDesign(kind, b) {
     await db.storage.from(BUCKET).remove([cur.asset]);
   invalidate("design:" + kind);
   invalidatePrefix("scanner:");
-  return viewDesign(kind, { layout, asset, revision, enabled, awardTitle, demoTitle, serialPrefix, serialLength, validDays, proofFooter });
+  return viewDesign(kind, { layout, asset, revision, enabled, awardTitle, serialPrefix });
 }
-const resolveTemplate = (tpl, fallback, ctx) => {
-  const raw = tpl !== undefined && tpl !== null && String(tpl).length > 0 ? String(tpl) : fallback;
-  return raw
-    .replaceAll("{name}", ctx.name)
-    .replaceAll("{team}", ctx.team)
-    .replaceAll("{teamId}", ctx.teamId)
-    .replaceAll("{username}", ctx.username)
-    .replaceAll("{year}", ctx.year)
-    .replaceAll("{institution}", ctx.institution)
-    .replaceAll("{track}", ctx.track)
-    .replaceAll("{title}", ctx.title)
-    .replaceAll("{code}", ctx.code)
-    .replaceAll("{serial}", ctx.code)
-    .replaceAll("{issued}", ctx.issued)
-    .replaceAll("{expires}", ctx.expires);
+const resolveDynamicAttribute = (source, person, code, ev, dates) => {
+  switch (source) {
+    case "participant.name": return person.name || "";
+    case "participant.username": return person.username ? "@" + person.username : "";
+    case "participant.year": return person.year ? "BTech Year " + person.year : "";
+    case "credential.code": return code || "";
+    case "credential.issued": return dates?.issued ? String(dates.issued).slice(0, 10) : "";
+    case "team.name": return person.team || "";
+    case "team.teamId": return person.teamId || "";
+    case "team.college": return person.institution || "";
+    case "team.track": return person.track || "";
+    case "team.status": return person.status || "";
+    case "event.title": return ev?.title || "Aarambh 2.0";
+    case "event.day": return ev?.day || "";
+    case "event.venue": return ev?.venue || "";
+    case "event.organizer": return ev?.organizer || "";
+    case "event.tagline": return ev?.tagline || "";
+    default: return "";
+  }
 };
-export const printValues = (person, title, layout = null, code = "", dates = null) => {
-  const ctx = {
+export const printValues = (person, title, layout = null) => {
+  const f = layout?.fields || {};
+  const idPrefix = f.teamId?.prefix !== undefined ? f.teamId.prefix : "TEAM ID  /  ";
+  return {
     name: person.name || "",
     team: person.team || "",
-    teamId: person.teamId || "",
-    username: person.username || "",
-    year: String(person.year || ""),
-    institution: person.institution || "",
-    track: person.track || "",
-    title: title || "",
-    code: code || "",
-    issued: dates?.issued ? String(dates.issued).slice(0, 10) : "",
-    expires: dates?.expires ? String(dates.expires).slice(0, 10) : "",
-  };
-  const f = layout?.fields || {};
-  return {
-    name: resolveTemplate(f.name?.format, "{name}", ctx),
-    team: resolveTemplate(f.team?.format, "{team}", ctx),
-    teamId: resolveTemplate(f.teamId?.format, "TEAM ID  /  {teamId}", ctx),
-    username: resolveTemplate(f.username?.format, "@{username}   ·   BTECH {year}", ctx),
-    award: resolveTemplate(f.award?.format, "{title}", ctx),
-    institution: resolveTemplate(f.institution?.format, "{institution}", ctx),
-    track: resolveTemplate(f.track?.format, "{track}", ctx),
+    teamId: idPrefix + (person.teamId || ""),
+    username: "@" + (person.username || "") + "   ·   BTECH " + (person.year || ""),
+    award: title || "",
   };
 };
 export const certificatePDF=(person,title,url,code)=>printPDF('certificate',person,title,url,code);
-export async function printPDF(kind, person, title, url, code, snapshot, dates = null) {
+export async function printPDF(kind, person, title, url, code, snapshot, dates = null, ev = null) {
   const d = snapshot || await design(kind),
     l = normalizeLayout(kind, d.layout),
-    pdf = await PDFDocument.create();
+    needEvent = (l.customFields || []).some((cf) => cf.visible !== false && cf.mode === "dynamic" && cf.source?.startsWith("event."));
+  const eventData = ev || (needEvent ? await eventMeta() : null);
+  const pdf = await PDFDocument.create();
   pdf.registerFontkit(fontkit);
   pdf.setTitle(title);
   pdf.setCreator("Aarambh credential desk");
   const page = pdf.addPage([l.width, l.height]);
-  const fontKeys = [...new Set([...Object.values(l.fields).map((f) => f.font), l.footer?.font || "Plex", "Plex"])];
+  const customFonts = (l.customFields || []).map((cf) => cf.font);
+  const fontKeys = [...new Set([...Object.values(l.fields).map((f) => f.font), ...customFonts, l.footer?.font || "Plex", "Plex"])];
   const [bgBytes, qr, ...fontBuffers] = await Promise.all([
     art(kind, d),
     l.qr.visible !== false
       ? QRCode.toBuffer(url, {
           type: "png",
-          margin: l.qr.margin ?? 4,
+          margin: 4,
           errorCorrectionLevel: "M",
           width: 700,
-          color: { dark: l.qr.dark || "#102016", light: l.qr.light || "#ffffff" },
+          color: { dark: "#102016", light: "#ffffff" },
         })
       : Promise.resolve(null),
     ...fontKeys.map((fk) => readStatic(join(assetRoot(), "fonts", fontFiles[fk]))),
@@ -550,16 +546,15 @@ export async function printPDF(kind, person, title, url, code, snapshot, dates =
       }),
     ),
   ]);
-  const values = printValues(person, title, l, code, dates),
+  const values = printValues(person, title, l),
     fonts = embeddedFonts;
-  if (kind === 'certificate' && !(snapshot ? d.layout.custom : d.asset) && d.layout.edition === 3 && (!l.fields.award?.format || l.fields.award.format === '{title}')) {
+  if (kind === 'certificate' && !(snapshot ? d.layout.custom : d.asset) && d.layout.edition === 3) {
     values.award = title.replace(/^certificate\s+/i, '');
   }
   const drawLayer = (f, rawStr) => {
     if (!f || f.visible === false) return;
     const font = fonts[f.font] || fonts.Plex;
-    let str = String(rawStr || "").replace(/[\x00-\x1f]/g, " ");
-    if (f.uppercase) str = str.toUpperCase();
+    const str = String(rawStr || "").replace(/[\x00-\x1f]/g, " ");
     if (!str) return;
     const size = Math.min(
       f.size,
@@ -572,9 +567,6 @@ export async function printPDF(kind, person, title, url, code, snapshot, dates =
     const alignOffset = f.align === 'center' ? 0.5 : f.align === 'right' ? 1 : 0;
     const x = f.x + alignOffset * (f.width - font.widthOfTextAtSize(str, size));
     const y = l.height - f.y - size * 0.84;
-    if (f.shadow) {
-      page.drawText(str, { x: x + Math.max(1, size * 0.025), y: y - Math.max(1, size * 0.025), size, font, color: rgb(0, 0, 0), opacity: 0.42 });
-    }
     page.drawText(str, { x, y, size, font, color: rgb(...c) });
   };
   for (const [k, f] of Object.entries(l.fields)) {
@@ -588,22 +580,16 @@ export async function printPDF(kind, person, title, url, code, snapshot, dates =
       height: l.qr.size,
     });
   }
-  const footCtx = {
-    name: person.name || "",
-    team: person.team || "",
-    teamId: person.teamId || "",
-    username: person.username || "",
-    year: String(person.year || ""),
-    institution: person.institution || "",
-    track: person.track || "",
-    title: title || "",
-    code: code || "",
-    issued: dates?.issued ? String(dates.issued).slice(0, 10) : "",
-    expires: dates?.expires ? String(dates.expires).slice(0, 10) : "",
-  };
-  const baseFoot = resolveTemplate(l.footer?.format, "{code}", footCtx);
-  const footerText = (person.demo ? (kind === 'pass' ? 'DEMO / NOT FOR ADMISSION   ·   ' : 'SAMPLE ONLY / NOT AN AWARD   ·   ') : '') + baseFoot;
+  const footPrefix = l.footer?.prefix || "";
+  const footerText = (person.demo ? (kind === 'pass' ? 'DEMO / NOT FOR ADMISSION   ·   ' : 'SAMPLE ONLY / NOT AN AWARD   ·   ') : '') + footPrefix + code;
   drawLayer(l.footer, footerText);
+  for (const cf of l.customFields || []) {
+    if (cf.visible === false) continue;
+    const val = cf.mode === "static"
+      ? (cf.text || "")
+      : (cf.prefix || "") + resolveDynamicAttribute(cf.source, person, code, eventData, dates);
+    drawLayer(cf, val);
+  }
   // Studio pixels are design units, not PDF points. Scale vectors, QR and trim together.
   page.scale((l.paper.widthMm*72/25.4)/l.width,(l.paper.heightMm*72/25.4)/l.height);
   pdf.catalog.getOrCreateViewerPreferences().setPrintScaling('None');

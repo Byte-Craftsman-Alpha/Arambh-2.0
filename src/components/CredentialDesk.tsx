@@ -18,6 +18,8 @@ import {
   Maximize2,
   RotateCcw,
   UsersRound,
+  Plus,
+  Trash2,
 } from "lucide-react";
 import { api, downloadFile, go, msg } from "../lib/client";
 import type { Team } from "../lib/client";
@@ -33,6 +35,9 @@ import type {
   LayerKey,
   SelectableLayer,
   Field,
+  CustomField,
+  DynamicSource,
+  EventMeta,
   Person,
 } from "../lib/credentialCanvas";
 import { ErrorLine, Load } from "./UI";
@@ -45,6 +50,7 @@ export function Artwork({
   token,
   foot,
   dates,
+  event,
   onReady,
 }: {
   layout: Layout;
@@ -53,6 +59,7 @@ export function Artwork({
   token: string;
   foot: string;
   dates?: { issued?: string; expires?: string };
+  event?: EventMeta;
   onReady?: (c: HTMLCanvasElement) => void;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -61,7 +68,7 @@ export function Artwork({
     let live = true;
     setErr("");
     const temp = document.createElement("canvas");
-    paint(temp, layout, person, title, token, foot, dates)
+    paint(temp, layout, person, title, token, foot, dates, event)
       .then(() => {
         if (!live || !ref.current) return;
         const c = ref.current;
@@ -76,7 +83,7 @@ export function Artwork({
     return () => {
       live = false;
     };
-  }, [layout, person, title, token, foot, dates?.issued, dates?.expires]);
+  }, [layout, person, title, token, foot, dates?.issued, dates?.expires, event?.title, event?.day, event?.venue, event?.organizer, event?.tagline]);
   return (
     <>
       <canvas
@@ -144,12 +151,13 @@ export function ParticipantPass() {
             person={pass.person}
             title={
               pass.person.demo
-                ? pass.layout.demoTitle || "SIMULATION ACCESS"
+                ? "SIMULATION ACCESS"
                 : pass.layout.awardTitle || "PARTICIPANT CLEARANCE"
             }
             token={pass.token}
             foot={`${pass.person.demo ? "DEMO / NOT FOR ADMISSION   ·   " : ""}${pass.serial}`}
             dates={{ issued: pass.issued, expires: pass.expires }}
+            event={pass.event}
             onReady={(c) => {
               art.current = c;
               setReady(true);
@@ -1137,40 +1145,61 @@ export function PassScanner({
   );
 }
 
-type StudioData = { pass: Layout; certificate: Layout; sample: Person };
+type StudioData = {
+  pass: Layout;
+  certificate: Layout;
+  sample: Person;
+  event?: EventMeta;
+};
 type DesignKind = "pass" | "certificate";
-const STUDIO_LAYERS: { key: SelectableLayer; label: string }[] = [
-  { key: "qr", label: "QR code" },
-  { key: "footer", label: "Pass / Credential ID (Design proof)" },
-  { key: "name", label: "Participant name" },
-  { key: "team", label: "Team name" },
-  { key: "teamId", label: "Team ID" },
-  { key: "username", label: "Username / year" },
-  { key: "award", label: "Pass badge / award title" },
-  { key: "institution", label: "Institution / college" },
-  { key: "track", label: "Track title" },
+const DYNAMIC_GROUPS: {
+  group: string;
+  items: { source: DynamicSource; label: string }[];
+}[] = [
+  {
+    group: "Participant",
+    items: [
+      { source: "participant.name", label: "Participant name" },
+      { source: "participant.username", label: "Username" },
+      { source: "participant.year", label: "BTech year" },
+      { source: "credential.code", label: "Pass / Credential ID" },
+      { source: "credential.issued", label: "Issued date" },
+    ],
+  },
+  {
+    group: "Team",
+    items: [
+      { source: "team.name", label: "Team name" },
+      { source: "team.teamId", label: "Team ID" },
+      { source: "team.college", label: "College / Institution" },
+      { source: "team.track", label: "Track" },
+      { source: "team.status", label: "Team status" },
+    ],
+  },
+  {
+    group: "Event",
+    items: [
+      { source: "event.title", label: "Event title" },
+      { source: "event.day", label: "Event date" },
+      { source: "event.venue", label: "Venue" },
+      { source: "event.organizer", label: "Organizer" },
+      { source: "event.tagline", label: "Tagline" },
+    ],
+  },
 ];
-const TEMPLATE_TOKENS = [
-  "{name}",
-  "{team}",
-  "{teamId}",
-  "{username}",
-  "{year}",
-  "{institution}",
-  "{track}",
-  "{title}",
-  "{code}",
-  "{issued}",
-  "{expires}",
-];
+const ALL_DYNAMIC_ITEMS = DYNAMIC_GROUPS.flatMap((g) => g.items);
+const BUILTIN_KEYS: LayerKey[] = ["name", "team", "teamId", "username", "award"];
 export function DesignStudio({ onAssign }: { onAssign: () => void }) {
   const [data, setData] = useState<StudioData | null>(null),
     [kind, setKind] = useState<DesignKind>("pass"),
     [draft, setDraft] = useState<Layout | null>(null),
     [layer, setLayer] = useState<SelectableLayer>("footer"),
     [guides, setGuides] = useState(true),
-    [previewPerson, setPreviewPerson] = useState<Person | null>(null),
-    [sizeInput, setSizeInput] = useState<{ width: number; height: number } | null>(null),
+    [adding, setAdding] = useState(false),
+    [newMode, setNewMode] = useState<"static" | "dynamic">("dynamic"),
+    [newText, setNewText] = useState(""),
+    [newSource, setNewSource] = useState<DynamicSource>("team.track"),
+    [newPrefix, setNewPrefix] = useState(""),
     [image, setImage] = useState(""),
     [reset, setReset] = useState(false),
     [err, setErr] = useState(""),
@@ -1190,8 +1219,6 @@ export function DesignStudio({ onAssign }: { onAssign: () => void }) {
       const d = await api("designs");
       setData(d);
       setDraft(d[kind]);
-      setPreviewPerson(d.sample);
-      setSizeInput({ width: d[kind].width, height: d[kind].height });
     } catch (e) {
       setErr(msg(e));
     }
@@ -1199,7 +1226,7 @@ export function DesignStudio({ onAssign }: { onAssign: () => void }) {
   useEffect(() => {
     void load();
   }, []);
-  if (!data || !draft || !previewPerson)
+  if (!data || !draft)
     return err ? (
       <>
         <ErrorLine error={err} />
@@ -1210,29 +1237,71 @@ export function DesignStudio({ onAssign }: { onAssign: () => void }) {
     ) : (
       <Load />
     );
+  const customFields = draft.customFields || [];
+  const elements: { key: SelectableLayer; label: string }[] = [
+    { key: "qr", label: "QR code" },
+    { key: "name", label: "Participant name" },
+    { key: "team", label: "Team name" },
+    { key: "teamId", label: "Team ID" },
+    { key: "username", label: "Username / year" },
+    {
+      key: "award",
+      label: kind === "pass" ? "Pass label" : "Award title",
+    },
+    {
+      key: "footer",
+      label:
+        kind === "pass"
+          ? "Pass ID / Design proof"
+          : "Certificate ID / Design proof",
+    },
+    ...customFields.map((cf) => ({
+      key: cf.id,
+      label:
+        cf.mode === "static"
+          ? `Static: ${(cf.text || "").slice(0, 26)}`
+          : `Dynamic: ${ALL_DYNAMIC_ITEMS.find((x) => x.source === cf.source)?.label || cf.source}`,
+    })),
+  ];
   const dirty =
     JSON.stringify(draft) !== JSON.stringify(data[kind]) || !!image || reset;
   const select = (k: DesignKind) => {
     if (dirty && !confirm("Discard unsaved template edits?")) return;
     setKind(k);
     setDraft(data[k]);
-    setSizeInput({ width: data[k].width, height: data[k].height });
     setImage("");
     setReset(false);
     setLayer("footer");
+    setAdding(false);
     setErr("");
     setNote("");
   };
-  const getTextField = (l: SelectableLayer): Field | null =>
-    l === "qr" ? null : l === "footer" ? draft.footer : draft.fields[l];
-  const updateTextField = (l: Exclude<SelectableLayer, "qr">, patch: Partial<Field>) => {
+  const customSelected = customFields.find((c) => c.id === layer) || null;
+  const getTextField = (l: SelectableLayer): Field | null => {
+    if (l === "qr") return null;
+    if (l === "footer") return draft.footer;
+    if ((BUILTIN_KEYS as string[]).includes(l)) return draft.fields[l as LayerKey];
+    return customFields.find((c) => c.id === l) || null;
+  };
+  const updateTextField = (
+    l: SelectableLayer,
+    patch: Partial<Field> & Partial<CustomField>,
+  ) => {
     setNote("");
     if (l === "footer") {
       setDraft({ ...draft, footer: { ...draft.footer, ...patch } });
+    } else if ((BUILTIN_KEYS as string[]).includes(l)) {
+      const k = l as LayerKey;
+      setDraft({
+        ...draft,
+        fields: { ...draft.fields, [k]: { ...draft.fields[k], ...patch } },
+      });
     } else {
       setDraft({
         ...draft,
-        fields: { ...draft.fields, [l]: { ...draft.fields[l], ...patch } },
+        customFields: customFields.map((c) =>
+          c.id === l ? { ...c, ...patch } : c,
+        ),
       });
     }
   };
@@ -1242,7 +1311,7 @@ export function DesignStudio({ onAssign }: { onAssign: () => void }) {
       {label}
       <input
         type="number"
-        min={k === "size" ? (layer === "qr" ? 60 : 8) : k === "width" ? 20 : 0}
+        min={k === "size" ? (layer === "qr" ? 120 : 8) : k === "width" ? 40 : 0}
         max={
           k === "x" || k === "width"
             ? draft.width
@@ -1268,12 +1337,6 @@ export function DesignStudio({ onAssign }: { onAssign: () => void }) {
       />
     </label>
   );
-  const sampleDates = {
-    issued: new Date().toISOString(),
-    expires: new Date(Date.now() + (draft.validDays || 90) * 86400000).toISOString(),
-  };
-  const proofCode =
-    draft.proofFooter?.trim() || "DESIGN PROOF   //   SAMPLE DATA";
   const boxForLayer = (l: SelectableLayer) => {
     if (l === "qr") {
       return {
@@ -1284,7 +1347,8 @@ export function DesignStudio({ onAssign }: { onAssign: () => void }) {
         visible: draft.qr.visible !== false,
       };
     }
-    const fld = getTextField(l)!;
+    const fld = getTextField(l);
+    if (!fld) return { x: 0, y: 0, w: 0, h: 0, visible: false };
     return {
       x: fld.x,
       y: fld.y,
@@ -1322,8 +1386,9 @@ export function DesignStudio({ onAssign }: { onAssign: () => void }) {
       const ny = Math.max(0, Math.min(draft.height - draft.qr.size, drag.origY + dy));
       setDraft({ ...draft, qr: { ...draft.qr, x: nx, y: ny } });
     } else {
-      const fld = getTextField(drag.layer)!;
-      const nx = Math.max(0, Math.min(draft.width - 20, drag.origX + dx));
+      const fld = getTextField(drag.layer);
+      if (!fld) return;
+      const nx = Math.max(0, Math.min(draft.width - 40, drag.origX + dx));
       const ny = Math.max(0, Math.min(draft.height - fld.size, drag.origY + dy));
       updateTextField(drag.layer, { x: nx, y: ny });
     }
@@ -1331,10 +1396,55 @@ export function DesignStudio({ onAssign }: { onAssign: () => void }) {
   const onBoxPointerUp = () => {
     dragRef.current = null;
   };
-  const samplePrefix = draft.serialPrefix || "PASS-";
-  const sampleLen = draft.serialLength || 10;
-  const generatedSamplePassId =
-    samplePrefix + "A1B2C3D4E5F67890".slice(0, sampleLen);
+  const samplePassId = `${draft.serialPrefix || "PASS-"}DESIGN01`;
+  const proofFoot =
+    kind === "pass"
+      ? `${samplePassId}   //   DESIGN PROOF`
+      : "DESIGN PROOF   //   SAMPLE DATA";
+  const sampleDates = {
+    issued: new Date().toISOString(),
+  };
+  const addCustomField = () => {
+    if (customFields.length >= 12) {
+      setErr("Add up to 12 custom fields.");
+      return;
+    }
+    if (newMode === "static" && !newText.trim()) {
+      setErr("Enter custom text for the static field.");
+      return;
+    }
+    setErr("");
+    const id = "cf_" + Math.random().toString(36).slice(2, 10);
+    const defaultSize = kind === "pass" ? 18 : 24;
+    const defaultW = kind === "pass" ? 420 : 680;
+    const item: CustomField = {
+      id,
+      mode: newMode,
+      ...(newMode === "static"
+        ? { text: newText.trim().slice(0, 120) }
+        : {
+            source: newSource,
+            ...(newPrefix.trim() ? { prefix: newPrefix.slice(0, 60) } : {}),
+          }),
+      x: Math.round(draft.width * 0.06),
+      y: Math.min(
+        draft.height - defaultSize - 10,
+        Math.round(draft.height * 0.12) + customFields.length * (defaultSize + 10),
+      ),
+      size: defaultSize,
+      width: Math.min(draft.width - 40, defaultW),
+      font: "Plex",
+      color: kind === "pass" ? "#d8cdc5" : "#23372b",
+      align: "left",
+      visible: true,
+    };
+    setDraft({ ...draft, customFields: [...customFields, item] });
+    setLayer(id);
+    setAdding(false);
+    setNewText("");
+    setNewPrefix("");
+    setNote("Custom field inserted. Drag it on the preview or adjust coordinates.");
+  };
   return (
     <div className="admin-tool">
       <div className="admin-section-top">
@@ -1342,9 +1452,8 @@ export function DesignStudio({ onAssign }: { onAssign: () => void }) {
           <div className="eyebrow">LATVERIAN PRINT WORKS</div>
           <h3>Credential studio</h3>
           <p>
-            Configure every element of your event passes and certificates—positions,
-            fonts, colours, visibility, dynamic text formats, Pass ID prefix, paper
-            trim, and custom artwork. Drag any guide box directly on the preview.
+            Configure the elements rendered on each pass or certificate, or
+            insert extra static or dynamic Team/Participant/Event fields.
           </p>
         </div>
         <Palette size={24} />
@@ -1368,7 +1477,7 @@ export function DesignStudio({ onAssign }: { onAssign: () => void }) {
           <div className="studio-meta">
             <span>
               {kind === "pass"
-                ? `ID PATTERN: ${generatedSamplePassId}`
+                ? `PROOF / ID FORMAT: ${samplePassId}`
                 : "PROOF / NOT VALID FOR ENTRY"}
             </span>
             <span>
@@ -1379,20 +1488,19 @@ export function DesignStudio({ onAssign }: { onAssign: () => void }) {
           <div className="studio-canvas-wrap" ref={stageRef}>
             <Artwork
               layout={draft}
-              person={previewPerson}
+              person={data.sample}
               title={
                 kind === "pass"
-                  ? previewPerson.demo
-                    ? draft.demoTitle || "SIMULATION ACCESS"
-                    : draft.awardTitle || "PARTICIPANT CLEARANCE"
+                  ? draft.awardTitle || "PARTICIPANT CLEARANCE"
                   : draft.awardTitle || "Certificate of participation"
               }
               token="AARAMBH DESIGN PROOF — NOT A VALID CREDENTIAL"
-              foot={proofCode}
+              foot={proofFoot}
               dates={sampleDates}
+              event={data.event}
             />
             {guides &&
-              STUDIO_LAYERS.map(({ key, label }) => {
+              elements.map(({ key, label }) => {
                 const b = boxForLayer(key);
                 if (!b.visible) return null;
                 const active = layer === key;
@@ -1439,121 +1547,30 @@ export function DesignStudio({ onAssign }: { onAssign: () => void }) {
                 checked={guides}
                 onChange={(e) => setGuides(e.target.checked)}
               />
-              Show draggable layer guides
+              Show layer guides
             </label>
           </div>
         </div>
         <div className="form-panel studio-controls">
           {kind === "pass" ? (
-            <>
-              <label className="release-control">
-                <input
-                  type="checkbox"
-                  role="switch"
-                  aria-label="Enable participant passes"
-                  checked={!!draft.enabled}
-                  onChange={(e) =>
-                    setDraft({ ...draft, enabled: e.target.checked })
-                  }
-                />
-                <span>
-                  Enable participant passes
-                  <small>
-                    Release to every participant profile. No team selection
-                    required.
-                  </small>
-                </span>
-              </label>
-              <div className="pixel-inputs">
-                <label>
-                  Pass badge label
-                  <input
-                    maxLength={150}
-                    required
-                    value={draft.awardTitle || ""}
-                    onChange={(e) =>
-                      setDraft({ ...draft, awardTitle: e.target.value })
-                    }
-                    placeholder="PARTICIPANT CLEARANCE"
-                  />
-                </label>
-                <label>
-                  Demo pass label
-                  <input
-                    maxLength={150}
-                    required
-                    value={draft.demoTitle || ""}
-                    onChange={(e) =>
-                      setDraft({ ...draft, demoTitle: e.target.value })
-                    }
-                    placeholder="SIMULATION ACCESS"
-                  />
-                </label>
-              </div>
-              <div className="studio-subgroup">
-                <div className="eyebrow">
-                  <Ticket size={12} /> PASS ID GENERATION
-                </div>
-                <div className="pixel-inputs">
-                  <label>
-                    ID prefix
-                    <input
-                      maxLength={20}
-                      value={draft.serialPrefix ?? "PASS-"}
-                      onChange={(e) =>
-                        setDraft({
-                          ...draft,
-                          serialPrefix: e.target.value
-                            .toUpperCase()
-                            .replace(/[^A-Z0-9_-]/g, ""),
-                        })
-                      }
-                      placeholder="PASS-"
-                    />
-                  </label>
-                  <label>
-                    Random hex chars
-                    <input
-                      type="number"
-                      min={6}
-                      max={16}
-                      value={draft.serialLength ?? 10}
-                      onChange={(e) =>
-                        setDraft({
-                          ...draft,
-                          serialLength: Math.max(
-                            6,
-                            Math.min(16, Number(e.target.value) || 10),
-                          ),
-                        })
-                      }
-                    />
-                  </label>
-                  <label>
-                    Valid (days)
-                    <input
-                      type="number"
-                      min={1}
-                      max={3650}
-                      value={draft.validDays ?? 90}
-                      onChange={(e) =>
-                        setDraft({
-                          ...draft,
-                          validDays: Math.max(
-                            1,
-                            Math.min(3650, Number(e.target.value) || 90),
-                          ),
-                        })
-                      }
-                    />
-                  </label>
-                </div>
+            <label className="release-control">
+              <input
+                type="checkbox"
+                role="switch"
+                aria-label="Enable participant passes"
+                checked={!!draft.enabled}
+                onChange={(e) =>
+                  setDraft({ ...draft, enabled: e.target.checked })
+                }
+              />
+              <span>
+                Enable participant passes
                 <small>
-                  New passes generate as <code>{generatedSamplePassId}</code>{" "}
-                  for {draft.validDays ?? 90} days.
+                  Release to every participant profile. No team selection
+                  required.
                 </small>
-              </div>
-            </>
+              </span>
+            </label>
           ) : (
             <label>
               Default award title
@@ -1571,66 +1588,114 @@ export function DesignStudio({ onAssign }: { onAssign: () => void }) {
               </small>
             </label>
           )}
-          <div className="studio-proof-row">
-            <label>
-              Design proof / sample ID text
-              <input
-                maxLength={120}
-                value={draft.proofFooter ?? "DESIGN PROOF   //   SAMPLE DATA"}
-                onChange={(e) =>
-                  setDraft({ ...draft, proofFooter: e.target.value })
-                }
-                placeholder="DESIGN PROOF   //   SAMPLE DATA"
-              />
-            </label>
-            <div className="studio-chip-row">
-              <button
-                type="button"
-                className="chip-btn"
-                onClick={() =>
-                  setDraft({
-                    ...draft,
-                    proofFooter:
-                      kind === "pass"
-                        ? generatedSamplePassId
-                        : "AR2-PREVIEW000000000001",
-                  })
-                }
-              >
-                Preview sample ID
-              </button>
-              <button
-                type="button"
-                className="chip-btn"
-                onClick={() =>
-                  setDraft({
-                    ...draft,
-                    proofFooter: "DESIGN PROOF   //   SAMPLE DATA",
-                  })
-                }
-              >
-                Reset proof text
-              </button>
+
+          <div className="studio-inspector-head">
+            <div className="eyebrow">
+              <SlidersHorizontal size={13} /> LAYER INSPECTOR
             </div>
+            <button
+              type="button"
+              className="chip-btn"
+              onClick={() => setAdding((v) => !v)}
+            >
+              <Plus size={12} /> Insert field
+            </button>
           </div>
 
-          <div className="eyebrow">
-            <SlidersHorizontal size={13} /> LAYER INSPECTOR
-          </div>
+          {adding && (
+            <div className="studio-subgroup">
+              <div className="studio-chip-row">
+                <button
+                  type="button"
+                  className={`chip-btn ${newMode === "dynamic" ? "selected" : ""}`}
+                  onClick={() => setNewMode("dynamic")}
+                >
+                  Dynamic attribute
+                </button>
+                <button
+                  type="button"
+                  className={`chip-btn ${newMode === "static" ? "selected" : ""}`}
+                  onClick={() => setNewMode("static")}
+                >
+                  Static text
+                </button>
+              </div>
+              {newMode === "static" ? (
+                <label>
+                  Custom text
+                  <input
+                    maxLength={120}
+                    value={newText}
+                    onChange={(e) => setNewText(e.target.value)}
+                    placeholder="e.g. ALL ACCESS / IET DDUGU"
+                  />
+                </label>
+              ) : (
+                <>
+                  <label>
+                    Team, Participant, or Event attribute
+                    <select
+                      value={newSource}
+                      onChange={(e) =>
+                        setNewSource(e.target.value as DynamicSource)
+                      }
+                    >
+                      {DYNAMIC_GROUPS.map((g) => (
+                        <optgroup key={g.group} label={g.group}>
+                          {g.items.map((item) => (
+                            <option key={item.source} value={item.source}>
+                              {item.label}
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Label prefix <small>OPTIONAL</small>
+                    <input
+                      maxLength={60}
+                      value={newPrefix}
+                      onChange={(e) => setNewPrefix(e.target.value)}
+                      placeholder="e.g. TRACK: "
+                    />
+                  </label>
+                </>
+              )}
+              <div className="studio-chip-row">
+                <button
+                  type="button"
+                  className="btn primary"
+                  onClick={addCustomField}
+                >
+                  Add to {kind}
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => setAdding(false)}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+
           <label>
-            Selected layer
+            Selected element
             <select
-              aria-label="Selected layer"
+              aria-label="Selected element"
               value={layer}
               onChange={(e) => setLayer(e.target.value as SelectableLayer)}
             >
-              {STUDIO_LAYERS.map((item) => (
+              {elements.map((item) => (
                 <option key={item.key} value={item.key}>
                   {item.label}
                 </option>
               ))}
             </select>
           </label>
+
           <label className="checkbox">
             <input
               type="checkbox"
@@ -1650,8 +1715,134 @@ export function DesignStudio({ onAssign }: { onAssign: () => void }) {
                 }
               }}
             />
-            Show this layer on generated {kind === "pass" ? "passes" : "certificates"}
+            Show on {kind === "pass" ? "pass" : "certificate"}
           </label>
+
+          {kind === "pass" && layer === "award" && (
+            <label>
+              Pass label text
+              <input
+                maxLength={150}
+                value={draft.awardTitle || ""}
+                onChange={(e) =>
+                  setDraft({ ...draft, awardTitle: e.target.value })
+                }
+                placeholder="PARTICIPANT CLEARANCE"
+              />
+            </label>
+          )}
+
+          {layer === "footer" && kind === "pass" && (
+            <label>
+              Pass ID prefix
+              <input
+                maxLength={20}
+                value={draft.serialPrefix ?? "PASS-"}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    serialPrefix: e.target.value
+                      .toUpperCase()
+                      .replace(/[^A-Z0-9_-]/g, ""),
+                  })
+                }
+                placeholder="PASS-"
+              />
+              <small>Generated passes start with {draft.serialPrefix || "PASS-"}</small>
+            </label>
+          )}
+
+          {(layer === "teamId" || layer === "footer") && (
+            <label>
+              Label prefix <small>OPTIONAL</small>
+              <input
+                maxLength={60}
+                value={
+                  f?.prefix !== undefined
+                    ? f.prefix
+                    : layer === "teamId"
+                      ? "TEAM ID  /  "
+                      : ""
+                }
+                onChange={(e) =>
+                  updateTextField(layer, { prefix: e.target.value })
+                }
+                placeholder={layer === "teamId" ? "TEAM ID  /  " : "e.g. ID · "}
+              />
+            </label>
+          )}
+
+          {customSelected && (
+            <div className="studio-subgroup">
+              {customSelected.mode === "static" ? (
+                <label>
+                  Custom text
+                  <input
+                    maxLength={120}
+                    value={customSelected.text || ""}
+                    onChange={(e) =>
+                      updateTextField(customSelected.id, {
+                        text: e.target.value,
+                      })
+                    }
+                  />
+                </label>
+              ) : (
+                <>
+                  <label>
+                    Dynamic attribute
+                    <select
+                      value={customSelected.source}
+                      onChange={(e) =>
+                        updateTextField(customSelected.id, {
+                          source: e.target.value as DynamicSource,
+                        })
+                      }
+                    >
+                      {DYNAMIC_GROUPS.map((g) => (
+                        <optgroup key={g.group} label={g.group}>
+                          {g.items.map((item) => (
+                            <option key={item.source} value={item.source}>
+                              {item.label}
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Label prefix <small>OPTIONAL</small>
+                    <input
+                      maxLength={60}
+                      value={customSelected.prefix || ""}
+                      onChange={(e) =>
+                        updateTextField(customSelected.id, {
+                          prefix: e.target.value,
+                        })
+                      }
+                      placeholder="e.g. TRACK: "
+                    />
+                  </label>
+                </>
+              )}
+              <button
+                type="button"
+                className="text-link danger-link"
+                onClick={() => {
+                  setDraft({
+                    ...draft,
+                    customFields: customFields.filter(
+                      (c) => c.id !== customSelected.id,
+                    ),
+                  });
+                  setLayer("footer");
+                }}
+              >
+                <Trash2 size={13} /> Remove custom field
+              </button>
+            </div>
+          )}
+
           <div className="pixel-inputs">
             {numeric("x", "X (px)")}
             {numeric("y", "Y (px)")}
@@ -1660,382 +1851,58 @@ export function DesignStudio({ onAssign }: { onAssign: () => void }) {
               layer === "qr" ? "QR size (px)" : "Font size (px)",
             )}
           </div>
-          {layer === "qr" ? (
-            <div className="pixel-inputs">
-              <label>
-                QR foreground
-                <input
-                  type="color"
-                  value={draft.qr.dark || "#102016"}
-                  onChange={(e) =>
-                    setDraft({
-                      ...draft,
-                      qr: { ...draft.qr, dark: e.target.value },
-                    })
-                  }
-                />
-              </label>
-              <label>
-                QR background
-                <input
-                  type="color"
-                  value={draft.qr.light || "#ffffff"}
-                  onChange={(e) =>
-                    setDraft({
-                      ...draft,
-                      qr: { ...draft.qr, light: e.target.value },
-                    })
-                  }
-                />
-              </label>
-              <label>
-                Quiet margin
-                <input
-                  type="number"
-                  min={0}
-                  max={10}
-                  step={1}
-                  value={draft.qr.margin ?? 4}
-                  onChange={(e) =>
-                    setDraft({
-                      ...draft,
-                      qr: {
-                        ...draft.qr,
-                        margin: Math.max(
-                          0,
-                          Math.min(10, Number(e.target.value) || 0),
-                        ),
-                      },
-                    })
-                  }
-                />
-              </label>
-            </div>
-          ) : (
-            f && (
-              <>
-                <div className="pixel-inputs">
-                  {numeric("width", "Text width (px)")}
-                  <label>
-                    Text colour
-                    <input
-                      type="color"
-                      value={f.color}
-                      onChange={(e) =>
-                        updateTextField(layer, { color: e.target.value })
-                      }
-                    />
-                  </label>
-                </div>
-                <div className="pixel-inputs">
-                  <label>
-                    Font
-                    <select
-                      aria-label="Font"
-                      value={f.font}
-                      onChange={(e) =>
-                        updateTextField(layer, {
-                          font: e.target.value as Field["font"],
-                        })
-                      }
-                    >
-                      <option value="Space">Space Grotesk</option>
-                      <option value="Plex">IBM Plex Mono</option>
-                      <option value="Jersey">Jersey display</option>
-                      <option value="Serif">Editorial serif</option>
-                    </select>
-                  </label>
-                  <label>
-                    Text alignment
-                    <select
-                      aria-label="Text alignment"
-                      value={f.align || "left"}
-                      onChange={(e) =>
-                        updateTextField(layer, {
-                          align: e.target.value as Field["align"],
-                        })
-                      }
-                    >
-                      <option value="left">Left</option>
-                      <option value="center">Center</option>
-                      <option value="right">Right</option>
-                    </select>
-                  </label>
-                </div>
+          {f && (
+            <>
+              <div className="pixel-inputs">
+                {numeric("width", "Text width (px)")}
                 <label>
-                  Text format template
+                  Text colour
                   <input
-                    maxLength={120}
-                    value={f.format ?? ""}
+                    type="color"
+                    value={f.color}
                     onChange={(e) =>
-                      updateTextField(layer, { format: e.target.value })
+                      updateTextField(layer, { color: e.target.value })
                     }
-                    placeholder="{name} / {code} / custom label"
                   />
-                  <div className="studio-chip-row">
-                    {TEMPLATE_TOKENS.map((tok) => (
-                      <button
-                        key={tok}
-                        type="button"
-                        className="chip-btn"
-                        onClick={() =>
-                          updateTextField(layer, {
-                            format: (f.format ?? "") + tok,
-                          })
-                        }
-                      >
-                        {tok}
-                      </button>
-                    ))}
-                  </div>
                 </label>
-                <div className="pixel-inputs">
-                  <label className="checkbox">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(f.uppercase)}
-                      onChange={(e) =>
-                        updateTextField(layer, { uppercase: e.target.checked })
-                      }
-                    />
-                    Uppercase
-                  </label>
-                  <label className="checkbox">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(f.shadow)}
-                      onChange={(e) =>
-                        updateTextField(layer, { shadow: e.target.checked })
-                      }
-                    />
-                    Drop shadow
-                  </label>
-                </div>
-              </>
-            )
+              </div>
+              <div className="pixel-inputs">
+                <label>
+                  Font
+                  <select
+                    aria-label="Font"
+                    value={f.font}
+                    onChange={(e) =>
+                      updateTextField(layer, {
+                        font: e.target.value as Field["font"],
+                      })
+                    }
+                  >
+                    <option value="Space">Space Grotesk</option>
+                    <option value="Plex">IBM Plex Mono</option>
+                    <option value="Jersey">Jersey display</option>
+                    <option value="Serif">Editorial serif</option>
+                  </select>
+                </label>
+                <label>
+                  Text alignment
+                  <select
+                    aria-label="Text alignment"
+                    value={f.align || "left"}
+                    onChange={(e) =>
+                      updateTextField(layer, {
+                        align: e.target.value as Field["align"],
+                      })
+                    }
+                  >
+                    <option value="left">Left</option>
+                    <option value="center">Center</option>
+                    <option value="right">Right</option>
+                  </select>
+                </label>
+              </div>
+            </>
           )}
-
-          <details className="studio-details">
-            <summary>Canvas, print paper &amp; preview data</summary>
-            <div className="studio-details-body">
-              <div className="pixel-inputs">
-                <label>
-                  Canvas W (px)
-                  <input
-                    type="number"
-                    min={360}
-                    max={2800}
-                    value={sizeInput?.width ?? draft.width}
-                    onChange={(e) =>
-                      setSizeInput({
-                        width: Number(e.target.value) || draft.width,
-                        height: sizeInput?.height ?? draft.height,
-                      })
-                    }
-                  />
-                </label>
-                <label>
-                  Canvas H (px)
-                  <input
-                    type="number"
-                    min={360}
-                    max={2800}
-                    value={sizeInput?.height ?? draft.height}
-                    onChange={(e) =>
-                      setSizeInput({
-                        width: sizeInput?.width ?? draft.width,
-                        height: Number(e.target.value) || draft.height,
-                      })
-                    }
-                  />
-                </label>
-              </div>
-              <div className="studio-chip-row">
-                <button
-                  type="button"
-                  className="chip-btn"
-                  onClick={() => {
-                    const w = Math.max(
-                      360,
-                      Math.min(2800, Math.round(sizeInput?.width || draft.width)),
-                    );
-                    const h = Math.max(
-                      360,
-                      Math.min(
-                        2800,
-                        Math.round(sizeInput?.height || draft.height),
-                      ),
-                    );
-                    setDraft(scaleLayoutToSize(draft, w, h, kind));
-                    setSizeInput({ width: w, height: h });
-                  }}
-                >
-                  Apply &amp; scale layers to canvas
-                </button>
-              </div>
-              <div className="pixel-inputs">
-                <label>
-                  Paper label
-                  <input
-                    maxLength={40}
-                    value={draft.paper.label}
-                    onChange={(e) =>
-                      setDraft({
-                        ...draft,
-                        paper: { ...draft.paper, label: e.target.value },
-                      })
-                    }
-                  />
-                </label>
-                <label>
-                  Trim W (mm)
-                  <input
-                    type="number"
-                    min={20}
-                    max={1000}
-                    step="0.01"
-                    value={draft.paper.widthMm}
-                    onChange={(e) =>
-                      setDraft({
-                        ...draft,
-                        paper: {
-                          ...draft.paper,
-                          widthMm: Number(e.target.value) || draft.paper.widthMm,
-                        },
-                      })
-                    }
-                  />
-                </label>
-                <label>
-                  Trim H (mm)
-                  <input
-                    type="number"
-                    min={20}
-                    max={1000}
-                    step="0.01"
-                    value={draft.paper.heightMm}
-                    onChange={(e) =>
-                      setDraft({
-                        ...draft,
-                        paper: {
-                          ...draft.paper,
-                          heightMm:
-                            Number(e.target.value) || draft.paper.heightMm,
-                        },
-                      })
-                    }
-                  />
-                </label>
-              </div>
-              <div className="studio-chip-row">
-                <button
-                  type="button"
-                  className="chip-btn"
-                  onClick={() =>
-                    setDraft({
-                      ...draft,
-                      paper: { label: "CR80 / PVC", widthMm: 85.6, heightMm: 53.98 },
-                    })
-                  }
-                >
-                  CR80 / PVC
-                </button>
-                <button
-                  type="button"
-                  className="chip-btn"
-                  onClick={() =>
-                    setDraft({
-                      ...draft,
-                      paper: { label: "A4 landscape", widthMm: 297, heightMm: 210 },
-                    })
-                  }
-                >
-                  A4 Landscape
-                </button>
-                <button
-                  type="button"
-                  className="chip-btn"
-                  onClick={() =>
-                    setDraft({
-                      ...draft,
-                      paper: { label: "A4 portrait", widthMm: 210, heightMm: 297 },
-                    })
-                  }
-                >
-                  A4 Portrait
-                </button>
-              </div>
-              <div className="pixel-inputs">
-                <label>
-                  Preview name
-                  <input
-                    value={previewPerson.name}
-                    onChange={(e) =>
-                      setPreviewPerson({ ...previewPerson, name: e.target.value })
-                    }
-                  />
-                </label>
-                <label>
-                  Preview team
-                  <input
-                    value={previewPerson.team}
-                    onChange={(e) =>
-                      setPreviewPerson({ ...previewPerson, team: e.target.value })
-                    }
-                  />
-                </label>
-              </div>
-              <div className="pixel-inputs">
-                <label>
-                  Preview team ID
-                  <input
-                    value={previewPerson.teamId}
-                    onChange={(e) =>
-                      setPreviewPerson({
-                        ...previewPerson,
-                        teamId: e.target.value,
-                      })
-                    }
-                  />
-                </label>
-                <label>
-                  Preview username
-                  <input
-                    value={previewPerson.username}
-                    onChange={(e) =>
-                      setPreviewPerson({
-                        ...previewPerson,
-                        username: e.target.value,
-                      })
-                    }
-                  />
-                </label>
-              </div>
-              <div className="pixel-inputs">
-                <label>
-                  Preview institution
-                  <input
-                    value={previewPerson.institution}
-                    onChange={(e) =>
-                      setPreviewPerson({
-                        ...previewPerson,
-                        institution: e.target.value,
-                      })
-                    }
-                  />
-                </label>
-                <label>
-                  Preview track
-                  <input
-                    value={previewPerson.track}
-                    onChange={(e) =>
-                      setPreviewPerson({ ...previewPerson, track: e.target.value })
-                    }
-                  />
-                </label>
-              </div>
-            </div>
-          </details>
 
           <label>
             Background image{" "}
@@ -2054,10 +1921,6 @@ export function DesignStudio({ onAssign }: { onAssign: () => void }) {
                   setImage(nextLayout.background.split(",")[1]);
                   setReset(false);
                   setDraft(nextLayout);
-                  setSizeInput({
-                    width: nextLayout.width,
-                    height: nextLayout.height,
-                  });
                   setNote(
                     `Canvas adapted to ${nextLayout.width} × ${nextLayout.height} px (uncropped).`,
                   );
@@ -2083,7 +1946,6 @@ export function DesignStudio({ onAssign }: { onAssign: () => void }) {
               setImage("");
               setReset(true);
               setDraft(restored);
-              setSizeInput({ width: defW, height: defH });
               setNote("Default background and aspect ratio restored.");
             }}
           >
@@ -2107,7 +1969,6 @@ export function DesignStudio({ onAssign }: { onAssign: () => void }) {
                   });
                   setData({ ...data, [kind]: saved });
                   setDraft(saved);
-                  setSizeInput({ width: saved.width, height: saved.height });
                   setImage("");
                   setReset(false);
                   setNote("Template saved.");

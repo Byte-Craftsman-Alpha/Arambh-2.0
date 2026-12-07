@@ -7,6 +7,7 @@ import {
   backgroundBytes,
   holder,
   loadTeam,
+  eventMeta,
 } from "../_lib/credentials.js";
 import { DEMO_ID } from "../_lib/portal-session.js";
 export default async function handler(req, res) {
@@ -23,14 +24,14 @@ export default async function handler(req, res) {
     }
     await auth(req, true);
     if (req.method === "GET") {
-      const [p, c] = await Promise.all([design("pass"), design("certificate")]);
-      const dummy = DEMO_ID
-        ? await db
-            .from("ar_teams")
-            .select("user_id")
-            .eq("user_id", DEMO_ID)
-            .maybeSingle()
-        : { data: null };
+      const [p, c, ev, dummy] = await Promise.all([
+        design("pass"),
+        design("certificate"),
+        eventMeta(),
+        DEMO_ID
+          ? db.from("ar_teams").select("user_id").eq("user_id", DEMO_ID).maybeSingle()
+          : Promise.resolve({ data: null }),
+      ]);
       const sample = dummy.data
         ? holder(await loadTeam(DEMO_ID), DEMO_ID)
         : {
@@ -39,12 +40,16 @@ export default async function handler(req, res) {
             teamId: "PREVIEW-001",
             username: "preview",
             year: "1",
+            institution: "IET, DDU Gorakhpur University",
+            track: "Digital Guardian",
+            status: "Shortlisted",
             demo: true,
           };
       return res.json({
         pass: viewDesign("pass", p),
         certificate: viewDesign("certificate", c),
         sample,
+        event: ev,
       });
     }
     if (req.method === "PUT")

@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import db from './db-client.js';
 import {fail,take} from './access.js';
+import {invalidate} from './cache.js';
 const fields={title:48,tagline:120,description:600,organizer:180,venue:180,day:80,fee:100,brief:6000,eligibility:4000,shortlisting:5000,rewards:4000,contact:120,email:254,phone:32,unstop:1800,deadline:80};
 const clean=(v,n,label)=>{if(typeof v!=='string'||!v.trim()||v.trim().length>n)fail(400,`Enter a valid ${label} (up to ${n} characters).`);return v.trim()};
 export async function updateEvent(b){
@@ -17,5 +18,5 @@ export async function updateEvent(b){
  if(!Array.isArray(b.info.awards)||b.info.awards.length!==3)fail(400,'All three podium titles are required.');out.awards=b.info.awards.map(x=>clean(x,100,'podium title'));
  out._revision=randomUUID();let q=db.from('ar_event').update({info:out}).eq('id',1);
  q=current._revision?q.eq('info->>_revision',current._revision):q.is('info->>_revision',null);
- const row=take(await q.select('info').maybeSingle());if(!row)fail(409,'Event details changed. Reload the editor to see the latest version.');return row;
+ const row=take(await q.select('info').maybeSingle());if(!row)fail(409,'Event details changed. Reload the editor to see the latest version.');invalidate('event:meta');return row;
 }

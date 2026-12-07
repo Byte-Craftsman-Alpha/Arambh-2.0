@@ -242,6 +242,7 @@ export async function prepareAssigned(row, helpers) {
     r.verification,
     r.code,
     r.edition,
+    { issued: row.created_at },
   );
   if (bytes.length > 2500000)
     fail(

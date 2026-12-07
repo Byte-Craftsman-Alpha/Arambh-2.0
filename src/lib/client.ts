@@ -153,7 +153,7 @@ export type Team = {
 };
 export type Cert = {
   assigned?:boolean;pending?:boolean;recipientId?:string;created_at?:string;
-  preview?:{person:import('./credentialCanvas').Person;layout:import('./credentialCanvas').Layout}|null;
+  preview?:{person:import('./credentialCanvas').Person;event?:import('./credentialCanvas').EventMeta;layout:import('./credentialCanvas').Layout}|null;
   id: string;
   recipient: string;
   title: string;

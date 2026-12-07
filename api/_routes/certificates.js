@@ -9,7 +9,7 @@ import {
 } from "node:crypto";
 import { cors, auth, take, done, fail, text } from "../_lib/access.js";
 import { seal, open, sealBytes, openBytes } from "../_lib/vault.js";
-import {BUCKET,backgroundBytes} from '../_lib/credentials.js';
+import {BUCKET,backgroundBytes,eventMeta} from '../_lib/credentials.js';
 import {assignRecipients,prepareAssigned} from '../_lib/award-assignments.js';
 import {currentRecords,describeAward,ownersFor} from '../_lib/award-slots.js';
 import {DEMO_ID} from '../_lib/portal-session.js';
@@ -154,9 +154,9 @@ export default async function handler(req, res) {
       if (!rows.length) return res.json([]);
       const key = await issuer();
       const trusted=rows.filter(c=>signed(c,key));
-      const [recipients, current] = await Promise.all([
+      const [recipients, ev] = await Promise.all([
         ownersFor(trusted, helpers),
-        null,
+        eventMeta(),
       ]);
       const active = await currentRecords(trusted, helpers, recipients);
       return res.json(
@@ -175,7 +175,7 @@ export default async function handler(req, res) {
               created_at: r.created_at,
               verification:r.verification||'',
               assigned:!!r.assigned,pending:!r.digest,recipientId:recipients.get(c.id),certificateType:r.awardType||describeAward(r.title).kind,
-              preview:r.assigned&&r.digest&&!r.revoked&&req.query.all!=='1'?{person:r.person,layout:{...r.edition.layout,revision:r.edition.revision,background:'/api/certificates?artwork='+encodeURIComponent(r.code)}}:null,
+              preview:r.assigned&&r.digest&&!r.revoked&&req.query.all!=='1'?{person:r.person,event:ev,layout:{...r.edition.layout,revision:r.edition.revision,background:'/api/certificates?artwork='+encodeURIComponent(r.code)}}:null,
               url: r.revoked||!r.digest ? "" : '/api/certificates?download='+encodeURIComponent(r.code),
             };
           })

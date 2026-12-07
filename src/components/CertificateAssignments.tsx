@@ -630,6 +630,7 @@ export function CertificateWallet({ demo }: { demo: boolean }) {
               token={shareURL(c)}
               foot={(demo ? "SAMPLE ONLY / NOT AN AWARD   ·   " : "") + c.id}
               dates={{ issued: c.created_at }}
+              event={c.preview.event}
             />
           )}{" "}
           {controls(c)}

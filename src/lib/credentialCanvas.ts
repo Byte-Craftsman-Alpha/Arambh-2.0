@@ -8,43 +8,51 @@ export type Field = {
   align?: "left" | "center" | "right";
   width: number;
   visible?: boolean;
-  format?: string;
-  shadow?: boolean;
-  uppercase?: boolean;
+  prefix?: string;
 };
-export type LayerKey =
-  | "name"
-  | "team"
-  | "teamId"
-  | "username"
-  | "award"
-  | "institution"
-  | "track";
-export type SelectableLayer = "qr" | LayerKey | "footer";
-export type QRConfig = {
-  x: number;
-  y: number;
-  size: number;
-  visible?: boolean;
-  dark?: string;
-  light?: string;
-  margin?: number;
+export type LayerKey = "name" | "team" | "teamId" | "username" | "award";
+export type DynamicSource =
+  | "participant.name"
+  | "participant.username"
+  | "participant.year"
+  | "credential.code"
+  | "credential.issued"
+  | "team.name"
+  | "team.teamId"
+  | "team.college"
+  | "team.track"
+  | "team.status"
+  | "event.title"
+  | "event.day"
+  | "event.venue"
+  | "event.organizer"
+  | "event.tagline";
+export type CustomField = Field & {
+  id: string;
+  mode: "static" | "dynamic";
+  text?: string;
+  source?: DynamicSource;
+};
+export type SelectableLayer = "qr" | LayerKey | "footer" | string;
+export type EventMeta = {
+  title: string;
+  day: string;
+  venue: string;
+  organizer: string;
+  tagline: string;
 };
 export type Layout = {
   edition?: number;
   enabled?: boolean;
   awardTitle?: string;
-  demoTitle?: string;
   serialPrefix?: string;
-  serialLength?: number;
-  validDays?: number;
-  proofFooter?: string;
   width: number;
   height: number;
   paper: { label: string; widthMm: number; heightMm: number };
   footer: Field;
-  qr: QRConfig;
+  qr: { x: number; y: number; size: number; visible?: boolean };
   fields: Record<LayerKey, Field>;
+  customFields?: CustomField[];
   background: string;
   revision: string;
   custom: boolean;
@@ -59,6 +67,7 @@ export type Person = {
   workspace: string;
   institution: string;
   track: string;
+  status?: string;
   demo: boolean;
 };
 export type Pass = {
@@ -69,6 +78,7 @@ export type Pass = {
   checkedIn: string | null;
   token: string;
   layout: Layout;
+  event?: EventMeta;
 };
 
 const imageCache = new Map<string, Promise<HTMLImageElement>>();
@@ -98,33 +108,36 @@ const cachedImage = (url: string) => {
   return p;
 };
 
-const cachedQR = (token: string, dark = "#102016", light = "#ffffff", margin = 4) => {
-  const key = `${token}|${dark}|${light}|${margin}`;
-  let p = qrCache.get(key);
+const cachedQR = (token: string) => {
+  let p = qrCache.get(token);
   if (!p) {
     p = QRCode.toDataURL(token, {
-      margin,
+      margin: 4,
       width: 650,
       errorCorrectionLevel: "M",
-      color: { dark, light },
+      color: { dark: "#102016", light: "#ffffff" },
     })
       .then(loadImage)
       .catch((err) => {
-        qrCache.delete(key);
+        qrCache.delete(token);
         throw err;
       });
     if (qrCache.size > 40) {
       const first = qrCache.keys().next().value;
       if (first) qrCache.delete(first);
     }
-    qrCache.set(key, p);
+    qrCache.set(token, p);
   }
   return p;
 };
 
 async function ensureFonts(layout: Layout) {
   const missing: Promise<FontFace[]>[] = [];
-  const allFields = [...Object.values(layout.fields), layout.footer].filter(Boolean);
+  const allFields = [
+    ...Object.values(layout.fields),
+    ...(layout.customFields || []),
+    layout.footer,
+  ].filter(Boolean);
   for (const f of allFields) {
     const family = f.font === "Serif" ? "AwardSerif" : f.font;
     const descriptor = `${f.font === "Space" ? "600" : "400"} ${f.size}px ${family}`;
@@ -140,26 +153,48 @@ async function ensureFonts(layout: Layout) {
   if (missing.length) await Promise.all(missing);
 }
 
-const resolveTemplate = (
-  tpl: string | undefined,
-  fallback: string,
-  ctx: Record<string, string>,
-) => {
-  const raw = tpl !== undefined && tpl !== null && tpl.length > 0 ? tpl : fallback;
-  return raw
-    .replaceAll("{name}", ctx.name)
-    .replaceAll("{team}", ctx.team)
-    .replaceAll("{teamId}", ctx.teamId)
-    .replaceAll("{username}", ctx.username)
-    .replaceAll("{year}", ctx.year)
-    .replaceAll("{institution}", ctx.institution)
-    .replaceAll("{track}", ctx.track)
-    .replaceAll("{title}", ctx.title)
-    .replaceAll("{code}", ctx.code)
-    .replaceAll("{serial}", ctx.code)
-    .replaceAll("{issued}", ctx.issued)
-    .replaceAll("{expires}", ctx.expires);
-};
+export function resolveDynamicAttribute(
+  source: DynamicSource | undefined,
+  person: Person,
+  code: string,
+  ev?: EventMeta,
+  dates?: { issued?: string; expires?: string },
+): string {
+  switch (source) {
+    case "participant.name":
+      return person.name || "";
+    case "participant.username":
+      return person.username ? "@" + person.username : "";
+    case "participant.year":
+      return person.year ? "BTech Year " + person.year : "";
+    case "credential.code":
+      return code || "";
+    case "credential.issued":
+      return dates?.issued ? String(dates.issued).slice(0, 10) : "";
+    case "team.name":
+      return person.team || "";
+    case "team.teamId":
+      return person.teamId || "";
+    case "team.college":
+      return person.institution || "";
+    case "team.track":
+      return person.track || "";
+    case "team.status":
+      return person.status || "";
+    case "event.title":
+      return ev?.title || "Aarambh 2.0";
+    case "event.day":
+      return ev?.day || "";
+    case "event.venue":
+      return ev?.venue || "";
+    case "event.organizer":
+      return ev?.organizer || "";
+    case "event.tagline":
+      return ev?.tagline || "";
+    default:
+      return "";
+  }
+}
 
 export async function paint(
   canvas: HTMLCanvasElement,
@@ -169,6 +204,7 @@ export async function paint(
   token: string,
   footer: string,
   dates?: { issued?: string; expires?: string },
+  ev?: EventMeta,
 ) {
   const off = document.createElement("canvas");
   off.width = layout.width;
@@ -178,60 +214,29 @@ export async function paint(
   const qrOn = layout.qr.visible !== false;
   const [bg, qr] = await Promise.all([
     cachedImage(layout.background),
-    qrOn
-      ? cachedQR(
-          token,
-          layout.qr.dark || "#102016",
-          layout.qr.light || "#ffffff",
-          layout.qr.margin ?? 4,
-        )
-      : Promise.resolve(null),
+    qrOn ? cachedQR(token) : Promise.resolve(null),
     ensureFonts(layout),
   ]);
   ctx.drawImage(bg, 0, 0, off.width, off.height);
-  const templateCtx = {
-    name: p.name || "",
-    team: p.team || "",
-    teamId: p.teamId || "",
-    username: p.username || "",
-    year: String(p.year || ""),
-    institution: p.institution || "",
-    track: p.track || "",
-    title: title || "",
-    code: footer || "",
-    issued: dates?.issued ? String(dates.issued).slice(0, 10) : "",
-    expires: dates?.expires ? String(dates.expires).slice(0, 10) : "",
-  };
-  const awardText = resolveTemplate(layout.fields.award?.format, "{title}", templateCtx);
-  const legacyStripAward =
-    layout.paper.label === "A4 landscape" &&
-    !layout.custom &&
-    layout.edition === 3 &&
-    (!layout.fields.award?.format || layout.fields.award.format === "{title}");
+  const idPrefix =
+    layout.fields.teamId?.prefix !== undefined
+      ? layout.fields.teamId.prefix
+      : "TEAM ID  /  ";
   const values: Record<LayerKey, string> = {
-    name: resolveTemplate(layout.fields.name?.format, "{name}", templateCtx),
-    team: resolveTemplate(layout.fields.team?.format, "{team}", templateCtx),
-    teamId: resolveTemplate(layout.fields.teamId?.format, "TEAM ID  /  {teamId}", templateCtx),
-    username: resolveTemplate(
-      layout.fields.username?.format,
-      "@{username}   ·   BTECH {year}",
-      templateCtx,
-    ),
-    award: legacyStripAward
-      ? awardText.replace(/^certificate\s+/i, "")
-      : awardText,
-    institution: resolveTemplate(
-      layout.fields.institution?.format,
-      "{institution}",
-      templateCtx,
-    ),
-    track: resolveTemplate(layout.fields.track?.format, "{track}", templateCtx),
+    name: p.name,
+    team: p.team,
+    teamId: idPrefix + p.teamId,
+    username: "@" + p.username + "   ·   BTECH " + p.year,
+    award:
+      layout.paper.label === "A4 landscape" &&
+      !layout.custom &&
+      layout.edition === 3
+        ? title.replace(/^certificate\s+/i, "")
+        : title,
   };
 
-  const drawTextLayer = (f: Field | undefined, rawText: string, legacyNameGlow = false) => {
-    if (!f || f.visible === false) return;
-    const textVal = f.uppercase ? rawText.toUpperCase() : rawText;
-    if (!textVal) return;
+  const drawTextLayer = (f: Field | undefined, textVal: string, glow = false) => {
+    if (!f || f.visible === false || !textVal) return;
     const family = f.font === "Serif" ? "AwardSerif" : f.font;
     const weight = f.font === "Space" ? "600" : "400";
     ctx.font = `${weight} ${f.size}px ${family}`;
@@ -247,12 +252,7 @@ export async function paint(
       (f.align === "center" ? 0.5 : f.align === "right" ? 1 : 0) *
         (f.width - ctx.measureText(textVal).width);
     ctx.save();
-    if (f.shadow) {
-      ctx.shadowColor = "rgba(0, 0, 0, 0.52)";
-      ctx.shadowOffsetX = Math.max(1, Math.round(f.size * ratio * 0.03));
-      ctx.shadowOffsetY = Math.max(1, Math.round(f.size * ratio * 0.03));
-      ctx.shadowBlur = Math.max(3, Math.round(f.size * ratio * 0.08));
-    } else if (legacyNameGlow) {
+    if (glow) {
       ctx.shadowColor = f.color + "70";
       ctx.shadowBlur = 9;
     }
@@ -262,19 +262,27 @@ export async function paint(
 
   for (const k of Object.keys(values) as LayerKey[]) {
     const f = layout.fields[k];
-    const legacyGlow =
+    const glow =
       k === "name" &&
       layout.paper.label === "A4 landscape" &&
-      !layout.custom &&
-      f?.shadow === undefined;
-    drawTextLayer(f, values[k], legacyGlow);
+      !layout.custom;
+    drawTextLayer(f, values[k], glow);
   }
   if (qr && qrOn) {
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(qr, layout.qr.x, layout.qr.y, layout.qr.size, layout.qr.size);
   }
-  const footText = resolveTemplate(layout.footer?.format, "{code}", templateCtx);
+  const footText = (layout.footer?.prefix || "") + footer;
   drawTextLayer(layout.footer, footText);
+  for (const cf of layout.customFields || []) {
+    if (cf.visible === false) continue;
+    const val =
+      cf.mode === "static"
+        ? cf.text || ""
+        : (cf.prefix || "") +
+          resolveDynamicAttribute(cf.source, p, footer, ev, dates);
+    drawTextLayer(cf, val);
+  }
   canvas.width = off.width;
   canvas.height = off.height;
   canvas.getContext("2d")!.drawImage(off, 0, 0);
@@ -325,29 +333,32 @@ export function scaleLayoutToSize(
     sy = height / current.height,
     s = Math.min(sx, sy);
   const qrSize = Math.max(
-    60,
-    Math.min(Math.min(width, height) - 10, Math.round(current.qr.size * s)),
+    120,
+    Math.min(Math.min(width, height) - 20, Math.round(current.qr.size * s)),
   );
   const qr = {
-    ...current.qr,
+    visible: current.qr.visible !== false,
     size: qrSize,
     x: Math.max(0, Math.min(width - qrSize, Math.round(current.qr.x * sx))),
     y: Math.max(0, Math.min(height - qrSize, Math.round(current.qr.y * sy))),
   };
+  const scaleBox = (f: Field) => {
+    const size = Math.max(8, Math.min(220, Math.round(f.size * s)));
+    const x = Math.max(0, Math.min(width - 40, Math.round(f.x * sx)));
+    const y = Math.max(0, Math.min(height - size, Math.round(f.y * sy)));
+    const w = Math.max(40, Math.min(width - x, Math.round(f.width * sx)));
+    return { ...f, x, y, size, width: w };
+  };
   const fields = {} as Record<LayerKey, Field>;
   for (const k of Object.keys(current.fields) as LayerKey[]) {
     const f = current.fields[k];
-    if (!f) continue;
-    const size = Math.max(8, Math.min(220, Math.round(f.size * s)));
-    const x = Math.max(0, Math.min(width - 20, Math.round(f.x * sx)));
-    const y = Math.max(0, Math.min(height - size, Math.round(f.y * sy)));
-    const w = Math.max(20, Math.min(width - x, Math.round(f.width * sx)));
-    fields[k] = { ...f, x, y, size, width: w };
+    if (f) fields[k] = scaleBox(f);
   }
-  const fz = Math.max(8, Math.min(220, Math.round(current.footer.size * s)));
-  const fx = Math.max(0, Math.min(width - 20, Math.round(current.footer.x * sx)));
-  const fy = Math.max(0, Math.min(height - fz, Math.round(current.footer.y * sy)));
-  const fw = Math.max(20, Math.min(width - fx, Math.round(current.footer.width * sx)));
+  const customFields = (current.customFields || []).map((cf) => ({
+    ...cf,
+    ...scaleBox(cf),
+  }));
+  const scaledFooter = scaleBox(current.footer);
   const maxMm = kind === "pass" ? 85.6 : 297;
   const paper = {
     label: kind === "pass" ? "Custom pass" : "Custom certificate",
@@ -363,7 +374,8 @@ export function scaleLayoutToSize(
     paper,
     qr,
     fields,
-    footer: { ...current.footer, x: fx, y: fy, size: fz, width: fw },
+    customFields,
+    footer: scaledFooter,
   };
 }
 
