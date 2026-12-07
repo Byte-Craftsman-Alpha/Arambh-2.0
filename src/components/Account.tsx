@@ -62,6 +62,7 @@ export function AuthForm({ organizer = false }: { organizer?: boolean }) {
               required
               maxLength={32}
               autoComplete="username"
+              autoCorrect="off"
               autoCapitalize="none"
               spellCheck={false}
               placeholder="Your assigned username"

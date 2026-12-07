@@ -1,18 +1,10 @@
 import db from "../_lib/db-client.js";
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { auth, cors, take, fail, done } from "../_lib/access.js";
-import { invalidate, invalidatePrefix } from "../_lib/cache.js";
+import { invalidatePrefix } from "../_lib/cache.js";
 import { open, seal } from "../_lib/vault.js";
-import { holder, loadTeam, design, viewDesign, printPDF } from "../_lib/credentials.js";
+import { holder, loadTeam, design, viewDesign, printPDF, createPassRecord } from "../_lib/credentials.js";
 const prefix = "AR2P:";
-const make = () => ({
-  nonce: randomBytes(12).toString("base64url"),
-  serial: "PASS-" + randomBytes(5).toString("hex").toUpperCase(),
-  issued: new Date().toISOString(),
-  expires: new Date(Date.now() + 90 * 86400000).toISOString(),
-  revoked: false,
-  checkedIn: null,
-});
 const read = (p) => open(p.payload, "pass/" + p.owner);
 export default async function handler(req, res) {
   if (cors(req, res)) return;
@@ -36,7 +28,7 @@ export default async function handler(req, res) {
       const person = holder(team, a.user.id);
       let p = take(existingPass);
       if (!p) {
-        const data = make(),
+        const data = createPassRecord(designRecord),
           r = await db
             .from("ar_passes")
             .insert({
@@ -65,8 +57,11 @@ export default async function handler(req, res) {
       if (Date.parse(g.expires) <= Date.now())
         fail(410, "This pass has expired. Contact the event desk.");
       const token=prefix+seal([a.user.id,g.nonce],'gate-qr/v1');
+      const passTitle = person.demo
+        ? published.demoTitle || 'SIMULATION ACCESS'
+        : published.awardTitle || 'PARTICIPANT CLEARANCE';
       if(req.query.format==='pdf'){
-        const bytes=await printPDF('pass',person,person.demo?'SIMULATION ACCESS':'PARTICIPANT CLEARANCE',token,g.serial);
+        const bytes=await printPDF('pass',person,passTitle,token,g.serial,null,{issued:g.issued,expires:g.expires});
         res.setHeader('Content-Type','application/pdf');res.setHeader('Content-Disposition',`attachment; filename="${g.serial}.pdf"`);
         return res.status(200).send(bytes);
       }
@@ -87,7 +82,8 @@ export default async function handler(req, res) {
     if (b.action === "reissue") {
       const t = await loadTeam(b.team_id);
       holder(t, b.owner);
-      const v = make();
+      const passDesign = await design("pass");
+      const v = createPassRecord(passDesign);
       take(
         await db
           .from("ar_passes")

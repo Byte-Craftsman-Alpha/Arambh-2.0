@@ -9,18 +9,11 @@ import {
   holder,
   loadTeam,
   fallbackCode,
+  createPassRecord,
 } from "../_lib/credentials.js";
 import { DEMO_ID } from "../_lib/portal-session.js";
 
 const prefix = "AR2P:";
-const makePass = (checkedIn = null) => ({
-  nonce: randomBytes(12).toString("base64url"),
-  serial: "PASS-" + randomBytes(5).toString("hex").toUpperCase(),
-  issued: new Date().toISOString(),
-  expires: new Date(Date.now() + 90 * 86400000).toISOString(),
-  revoked: false,
-  checkedIn,
-});
 const readPass = (p) => open(p.payload, "pass/" + p.owner);
 const uuid = (v) =>
   typeof v === "string" &&
@@ -136,9 +129,10 @@ export default async function handler(req, res) {
       if (!uuid(b.team_id)) fail(400, "Select a valid team.");
       if (DEMO_ID && b.team_id === DEMO_ID)
         fail(400, "Demo team cannot be checked in.");
-      const [t, passMap] = await Promise.all([
+      const [t, passMap, passDesign] = await Promise.all([
         loadTeam(b.team_id),
         loadTeamPasses(b.team_id),
+        design("pass"),
       ]);
       const targetId =
         uuid(b.owner) && t.members.some((m) => m.id === b.owner)
@@ -212,7 +206,8 @@ export default async function handler(req, res) {
         );
         if (!changed) fail(409, "Pass updated in another session; retry.");
       } else {
-        g = makePass(undo ? null : new Date().toISOString());
+        const passDesign = await design("pass");
+        g = createPassRecord(passDesign, undo ? null : new Date().toISOString());
         const r = await db
           .from("ar_passes")
           .insert({
@@ -241,9 +236,10 @@ export default async function handler(req, res) {
       if (!uuid(b.team_id)) fail(400, "Select a valid team.");
       if (DEMO_ID && b.team_id === DEMO_ID)
         fail(400, "Demo passes cannot be checked in.");
-      const [t, passMap] = await Promise.all([
+      const [t, passMap, passDesign] = await Promise.all([
         loadTeam(b.team_id),
         loadTeamPasses(b.team_id),
+        design("pass"),
       ]);
       const now = new Date().toISOString();
       const targets = t.members.filter((m) => m.id);
@@ -276,7 +272,7 @@ export default async function handler(req, res) {
               revoked: false,
             };
           }
-          const g = makePass(now);
+          const g = createPassRecord(passDesign, now);
           const r = await db
             .from("ar_passes")
             .insert({

@@ -7,17 +7,43 @@ export type Field = {
   font: "Space" | "Plex" | "Jersey" | "Serif";
   align?: "left" | "center" | "right";
   width: number;
+  visible?: boolean;
+  format?: string;
+  shadow?: boolean;
+  uppercase?: boolean;
 };
-export type LayerKey = "name" | "team" | "teamId" | "username" | "award";
+export type LayerKey =
+  | "name"
+  | "team"
+  | "teamId"
+  | "username"
+  | "award"
+  | "institution"
+  | "track";
+export type SelectableLayer = "qr" | LayerKey | "footer";
+export type QRConfig = {
+  x: number;
+  y: number;
+  size: number;
+  visible?: boolean;
+  dark?: string;
+  light?: string;
+  margin?: number;
+};
 export type Layout = {
   edition?: number;
   enabled?: boolean;
   awardTitle?: string;
+  demoTitle?: string;
+  serialPrefix?: string;
+  serialLength?: number;
+  validDays?: number;
+  proofFooter?: string;
   width: number;
   height: number;
   paper: { label: string; widthMm: number; heightMm: number };
   footer: Field;
-  qr: { x: number; y: number; size: number };
+  qr: QRConfig;
   fields: Record<LayerKey, Field>;
   background: string;
   revision: string;
@@ -72,32 +98,34 @@ const cachedImage = (url: string) => {
   return p;
 };
 
-const cachedQR = (token: string) => {
-  let p = qrCache.get(token);
+const cachedQR = (token: string, dark = "#102016", light = "#ffffff", margin = 4) => {
+  const key = `${token}|${dark}|${light}|${margin}`;
+  let p = qrCache.get(key);
   if (!p) {
     p = QRCode.toDataURL(token, {
-      margin: 4,
+      margin,
       width: 650,
       errorCorrectionLevel: "M",
-      color: { dark: "#102016", light: "#ffffff" },
+      color: { dark, light },
     })
       .then(loadImage)
       .catch((err) => {
-        qrCache.delete(token);
+        qrCache.delete(key);
         throw err;
       });
     if (qrCache.size > 40) {
       const first = qrCache.keys().next().value;
       if (first) qrCache.delete(first);
     }
-    qrCache.set(token, p);
+    qrCache.set(key, p);
   }
   return p;
 };
 
 async function ensureFonts(layout: Layout) {
   const missing: Promise<FontFace[]>[] = [];
-  for (const f of Object.values(layout.fields)) {
+  const allFields = [...Object.values(layout.fields), layout.footer].filter(Boolean);
+  for (const f of allFields) {
     const family = f.font === "Serif" ? "AwardSerif" : f.font;
     const descriptor = `${f.font === "Space" ? "600" : "400"} ${f.size}px ${family}`;
     if (!loadedFonts.has(descriptor)) {
@@ -112,6 +140,27 @@ async function ensureFonts(layout: Layout) {
   if (missing.length) await Promise.all(missing);
 }
 
+const resolveTemplate = (
+  tpl: string | undefined,
+  fallback: string,
+  ctx: Record<string, string>,
+) => {
+  const raw = tpl !== undefined && tpl !== null && tpl.length > 0 ? tpl : fallback;
+  return raw
+    .replaceAll("{name}", ctx.name)
+    .replaceAll("{team}", ctx.team)
+    .replaceAll("{teamId}", ctx.teamId)
+    .replaceAll("{username}", ctx.username)
+    .replaceAll("{year}", ctx.year)
+    .replaceAll("{institution}", ctx.institution)
+    .replaceAll("{track}", ctx.track)
+    .replaceAll("{title}", ctx.title)
+    .replaceAll("{code}", ctx.code)
+    .replaceAll("{serial}", ctx.code)
+    .replaceAll("{issued}", ctx.issued)
+    .replaceAll("{expires}", ctx.expires);
+};
+
 export async function paint(
   canvas: HTMLCanvasElement,
   layout: Layout,
@@ -119,63 +168,113 @@ export async function paint(
   title: string,
   token: string,
   footer: string,
+  dates?: { issued?: string; expires?: string },
 ) {
   const off = document.createElement("canvas");
   off.width = layout.width;
   off.height = layout.height;
   const ctx = off.getContext("2d");
   if (!ctx) throw new Error("Canvas is unavailable in this browser.");
+  const qrOn = layout.qr.visible !== false;
   const [bg, qr] = await Promise.all([
     cachedImage(layout.background),
-    cachedQR(token),
+    qrOn
+      ? cachedQR(
+          token,
+          layout.qr.dark || "#102016",
+          layout.qr.light || "#ffffff",
+          layout.qr.margin ?? 4,
+        )
+      : Promise.resolve(null),
     ensureFonts(layout),
   ]);
   ctx.drawImage(bg, 0, 0, off.width, off.height);
-  const values = {
-    name: p.name,
-    team: p.team,
-    teamId: "TEAM ID  /  " + p.teamId,
-    username: "@" + p.username + "   ·   BTECH " + p.year,
-    award:
-      layout.paper.label === "A4 landscape" &&
-      !layout.custom &&
-      layout.edition === 3
-        ? title.replace(/^certificate\s+/i, "")
-        : title,
+  const templateCtx = {
+    name: p.name || "",
+    team: p.team || "",
+    teamId: p.teamId || "",
+    username: p.username || "",
+    year: String(p.year || ""),
+    institution: p.institution || "",
+    track: p.track || "",
+    title: title || "",
+    code: footer || "",
+    issued: dates?.issued ? String(dates.issued).slice(0, 10) : "",
+    expires: dates?.expires ? String(dates.expires).slice(0, 10) : "",
   };
-  for (const k of Object.keys(values) as LayerKey[]) {
-    const f = layout.fields[k];
+  const awardText = resolveTemplate(layout.fields.award?.format, "{title}", templateCtx);
+  const legacyStripAward =
+    layout.paper.label === "A4 landscape" &&
+    !layout.custom &&
+    layout.edition === 3 &&
+    (!layout.fields.award?.format || layout.fields.award.format === "{title}");
+  const values: Record<LayerKey, string> = {
+    name: resolveTemplate(layout.fields.name?.format, "{name}", templateCtx),
+    team: resolveTemplate(layout.fields.team?.format, "{team}", templateCtx),
+    teamId: resolveTemplate(layout.fields.teamId?.format, "TEAM ID  /  {teamId}", templateCtx),
+    username: resolveTemplate(
+      layout.fields.username?.format,
+      "@{username}   ·   BTECH {year}",
+      templateCtx,
+    ),
+    award: legacyStripAward
+      ? awardText.replace(/^certificate\s+/i, "")
+      : awardText,
+    institution: resolveTemplate(
+      layout.fields.institution?.format,
+      "{institution}",
+      templateCtx,
+    ),
+    track: resolveTemplate(layout.fields.track?.format, "{track}", templateCtx),
+  };
+
+  const drawTextLayer = (f: Field | undefined, rawText: string, legacyNameGlow = false) => {
+    if (!f || f.visible === false) return;
+    const textVal = f.uppercase ? rawText.toUpperCase() : rawText;
+    if (!textVal) return;
     const family = f.font === "Serif" ? "AwardSerif" : f.font;
-    ctx.font = `${f.font === "Space" ? "600" : "400"} ${f.size}px ${family}`;
+    const weight = f.font === "Space" ? "600" : "400";
+    ctx.font = `${weight} ${f.size}px ${family}`;
     ctx.fillStyle = f.color;
     ctx.textBaseline = "alphabetic";
     const ratio = Math.min(
       1,
-      f.width / Math.max(1, ctx.measureText(values[k]).width),
+      f.width / Math.max(1, ctx.measureText(textVal).width),
     );
-    ctx.font = `${f.font === "Space" ? "600" : "400"} ${f.size * ratio}px ${family}`;
+    ctx.font = `${weight} ${f.size * ratio}px ${family}`;
     const x =
       f.x +
       (f.align === "center" ? 0.5 : f.align === "right" ? 1 : 0) *
-        (f.width - ctx.measureText(values[k]).width);
+        (f.width - ctx.measureText(textVal).width);
     ctx.save();
-    if (k === "name" && layout.paper.label === "A4 landscape" && !layout.custom) {
+    if (f.shadow) {
+      ctx.shadowColor = "rgba(0, 0, 0, 0.52)";
+      ctx.shadowOffsetX = Math.max(1, Math.round(f.size * ratio * 0.03));
+      ctx.shadowOffsetY = Math.max(1, Math.round(f.size * ratio * 0.03));
+      ctx.shadowBlur = Math.max(3, Math.round(f.size * ratio * 0.08));
+    } else if (legacyNameGlow) {
       ctx.shadowColor = f.color + "70";
       ctx.shadowBlur = 9;
     }
-    ctx.fillText(values[k], x, f.y + f.size * ratio * 0.84);
+    ctx.fillText(textVal, x, f.y + f.size * ratio * 0.84);
     ctx.restore();
+  };
+
+  for (const k of Object.keys(values) as LayerKey[]) {
+    const f = layout.fields[k];
+    const legacyGlow =
+      k === "name" &&
+      layout.paper.label === "A4 landscape" &&
+      !layout.custom &&
+      f?.shadow === undefined;
+    drawTextLayer(f, values[k], legacyGlow);
   }
-  ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(qr, layout.qr.x, layout.qr.y, layout.qr.size, layout.qr.size);
-  const fixed = layout.footer;
-  ctx.font = `${fixed.size}px Plex`;
-  const footerSize =
-    fixed.size *
-    Math.min(1, fixed.width / Math.max(1, ctx.measureText(footer).width));
-  ctx.font = `${footerSize}px Plex`;
-  ctx.fillStyle = fixed.color;
-  ctx.fillText(footer, fixed.x, fixed.y + footerSize * 0.84);
+  if (qr && qrOn) {
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(qr, layout.qr.x, layout.qr.y, layout.qr.size, layout.qr.size);
+  }
+  const footText = resolveTemplate(layout.footer?.format, "{code}", templateCtx);
+  drawTextLayer(layout.footer, footText);
   canvas.width = off.width;
   canvas.height = off.height;
   canvas.getContext("2d")!.drawImage(off, 0, 0);
@@ -226,10 +325,11 @@ export function scaleLayoutToSize(
     sy = height / current.height,
     s = Math.min(sx, sy);
   const qrSize = Math.max(
-    120,
-    Math.min(Math.min(width, height) - 20, Math.round(current.qr.size * s)),
+    60,
+    Math.min(Math.min(width, height) - 10, Math.round(current.qr.size * s)),
   );
   const qr = {
+    ...current.qr,
     size: qrSize,
     x: Math.max(0, Math.min(width - qrSize, Math.round(current.qr.x * sx))),
     y: Math.max(0, Math.min(height - qrSize, Math.round(current.qr.y * sy))),
@@ -237,16 +337,17 @@ export function scaleLayoutToSize(
   const fields = {} as Record<LayerKey, Field>;
   for (const k of Object.keys(current.fields) as LayerKey[]) {
     const f = current.fields[k];
-    const size = Math.max(10, Math.min(150, Math.round(f.size * s)));
-    const x = Math.max(0, Math.min(width - 40, Math.round(f.x * sx)));
+    if (!f) continue;
+    const size = Math.max(8, Math.min(220, Math.round(f.size * s)));
+    const x = Math.max(0, Math.min(width - 20, Math.round(f.x * sx)));
     const y = Math.max(0, Math.min(height - size, Math.round(f.y * sy)));
-    const w = Math.max(40, Math.min(width - x, Math.round(f.width * sx)));
+    const w = Math.max(20, Math.min(width - x, Math.round(f.width * sx)));
     fields[k] = { ...f, x, y, size, width: w };
   }
-  const fz = Math.max(10, Math.min(40, Math.round(current.footer.size * s)));
-  const fx = Math.max(0, Math.min(width - 40, Math.round(current.footer.x * sx)));
+  const fz = Math.max(8, Math.min(220, Math.round(current.footer.size * s)));
+  const fx = Math.max(0, Math.min(width - 20, Math.round(current.footer.x * sx)));
   const fy = Math.max(0, Math.min(height - fz, Math.round(current.footer.y * sy)));
-  const fw = Math.max(40, Math.min(width - fx, Math.round(current.footer.width * sx)));
+  const fw = Math.max(20, Math.min(width - fx, Math.round(current.footer.width * sx)));
   const maxMm = kind === "pass" ? 85.6 : 297;
   const paper = {
     label: kind === "pass" ? "Custom pass" : "Custom certificate",
