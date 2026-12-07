@@ -5,8 +5,12 @@ import {
   createDecipheriv,
 } from "node:crypto";
 // Purpose-separated encryption stays server-side. The authenticated context binds each value to its row and field.
+let cachedSecret = "";
+let cachedKey = null;
 function key() {
-  return Buffer.from(
+  const secret = `${process.env.NEXT_PUBLIC_SUPABASE_URL || ""}:${process.env.SUPABASE_SERVICE_ROLE_KEY || ""}`;
+  if (cachedKey && cachedSecret === secret) return cachedKey;
+  cachedKey = Buffer.from(
     hkdfSync(
       "sha256",
       process.env.SUPABASE_SERVICE_ROLE_KEY,
@@ -15,6 +19,8 @@ function key() {
       32,
     ),
   );
+  cachedSecret = secret;
+  return cachedKey;
 }
 export function seal(value, context) {
   const iv = randomBytes(12);

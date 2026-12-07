@@ -42,6 +42,43 @@ export function go(s: string) {
   window.location.hash = s;
   window.scrollTo({ top: 0, behavior: "instant" });
 }
+export async function runPool<T, R>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+      while (next < items.length) {
+        const i = next++;
+        out[i] = await worker(items[i], i);
+      }
+    }),
+  );
+  return out;
+}
+export async function downloadFile(url: string, fallbackName: string) {
+  const r = await fetch(url, { credentials: "same-origin" });
+  if (!r.ok) {
+    const body = await r.json().catch(() => null);
+    throw new Error(body?.error || "Download failed. Please try again.");
+  }
+  const blob = await r.blob();
+  const disp = r.headers.get("content-disposition") || "";
+  const match = disp.match(/filename="?([^"]+)"?/i);
+  const name = match?.[1] || fallbackName;
+  const href = URL.createObjectURL(blob);
+  try {
+    const a = document.createElement("a");
+    a.href = href;
+    a.download = name;
+    a.click();
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(href), 1500);
+  }
+}
 export const file64 = (file: File) =>
   new Promise<string>((resolve, reject) => {
     if (file.size > 2500000) {
@@ -111,6 +148,7 @@ export type Team = {
   deck: string;
   video: string;
   status: string;
+  can_edit?: boolean | null;
   members: { name: string; year: string; id?:string;username?:string }[];
 };
 export type Cert = {

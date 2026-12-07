@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import {
   ScanLine,
   ShieldCheck,
@@ -12,13 +12,25 @@ import {
   FileBadge,
   Ticket,
   SlidersHorizontal,
+  Check,
+  CheckCheck,
+  Search,
+  Maximize2,
+  RotateCcw,
+  UsersRound,
 } from "lucide-react";
-import { api, msg } from "../lib/client";
+import { api, downloadFile, go, msg } from "../lib/client";
 import type { Team } from "../lib/client";
-import { paint, resizedBackground, printPng } from "../lib/credentialCanvas";
+import {
+  paint,
+  adaptiveBackground,
+  scaleLayoutToSize,
+  printPng,
+} from "../lib/credentialCanvas";
 import type { Pass, Layout, LayerKey, Person } from "../lib/credentialCanvas";
 import { ErrorLine, Load } from "./UI";
 import "./credential-desk.css";
+
 export function Artwork({
   layout,
   person,
@@ -70,18 +82,22 @@ export function Artwork({
     </>
   );
 }
+
 export function ParticipantPass() {
   const [pass, setPass] = useState<Pass | null>(null),
     [err, setErr] = useState(""),
     [ready, setReady] = useState(false),
-    [disabled, setDisabled] = useState(false);
+    [disabled, setDisabled] = useState(false),
+    [dlBusy, setDlBusy] = useState<"png" | "pdf" | null>(null);
   const art = useRef<HTMLCanvasElement | null>(null);
   const load = async () => {
     setErr("");
     setPass(null);
     setReady(false);
     try {
-      const result=await api('passes');setDisabled(result.enabled===false);if(result.enabled!==false)setPass(result);
+      const result = await api("passes");
+      setDisabled(result.enabled === false);
+      if (result.enabled !== false) setPass(result);
     } catch (e) {
       setErr(msg(e));
     }
@@ -105,7 +121,12 @@ export function ParticipantPass() {
         <button className="btn" onClick={load}>
           Reload pass
         </button>
-      ) : disabled ? <p>The event desk has not released participant passes. Your personal pass appears here automatically when enabled.</p> : !pass ? (
+      ) : disabled ? (
+        <p>
+          The event desk has not released participant passes. Your personal pass
+          appears here automatically when enabled.
+        </p>
+      ) : !pass ? (
         <Load />
       ) : (
         <>
@@ -147,21 +168,54 @@ export function ParticipantPass() {
           <div className="actions">
             <button
               className="btn primary"
-              disabled={!ready}
+              disabled={!ready || dlBusy !== null}
               onClick={async () => {
-                try{const blob=await printPng(art.current!,pass.layout),url=URL.createObjectURL(blob);
-                  const a=document.createElement('a');a.href=url;a.download=pass.serial+'.png';a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);
-                }catch(e){setErr(msg(e))}
+                setDlBusy("png");
+                setErr("");
+                try {
+                  const blob = await printPng(art.current!, pass.layout),
+                    url = URL.createObjectURL(blob);
+                  const a = document.createElement("a");
+                  a.href = url;
+                  a.download = pass.serial + ".png";
+                  a.click();
+                  setTimeout(() => URL.revokeObjectURL(url), 1500);
+                } catch (e) {
+                  setErr(msg(e));
+                } finally {
+                  setDlBusy(null);
+                }
               }}
             >
               <Download size={15} />
-              Download pass
+              {dlBusy === "png" ? "Preparing PNG…" : "Download pass"}
             </button>
-            <a className="btn" href="/api/passes?format=pdf" download><FileBadge size={15}/>Print-size PDF</a>
-
+            <button
+              className="btn"
+              disabled={dlBusy !== null}
+              onClick={async () => {
+                setDlBusy("pdf");
+                setErr("");
+                try {
+                  await downloadFile(
+                    "/api/passes?format=pdf",
+                    pass.serial + ".pdf",
+                  );
+                } catch (e) {
+                  setErr(msg(e));
+                } finally {
+                  setDlBusy(null);
+                }
+              }}
+            >
+              <FileBadge size={15} />
+              {dlBusy === "pdf" ? "Generating PDF…" : "Print-size PDF"}
+            </button>
           </div>
           <p className="small">
-            CR80 PVC card · 85.60 × 53.98 mm. Print the PDF at actual size (100%). Keep your pass private.
+            {pass.layout.paper.label} · {pass.layout.paper.widthMm} ×{" "}
+            {pass.layout.paper.heightMm} mm. Print the PDF at actual size
+            (100%). Keep your pass private.
           </p>
         </>
       )}
@@ -169,31 +223,116 @@ export function ParticipantPass() {
   );
 }
 
+type ScanMember = {
+  id: string;
+  name: string;
+  year: string;
+  username: string;
+  serial?: string;
+  checkedIn?: string | null;
+  revoked?: boolean;
+  hasPass?: boolean;
+};
+
+type CachedTeam = {
+  user_id: string;
+  team_code: string;
+  name: string;
+  college: string;
+  track: string;
+  status: string;
+  project: string;
+  members: ScanMember[];
+};
+
 type ScanResult = {
   person: Person;
-  members: { name: string; year: string; username: string }[];
+  team?: {
+    user_id: string;
+    team_code: string;
+    name: string;
+    college: string;
+    track: string;
+    status: string;
+    project: string;
+  };
+  members: ScanMember[];
   serial: string;
   expires: string;
   checkedIn: string | null;
   revoked: boolean;
   teamStatus: string;
   project: string;
+  scanId?: string;
 };
-export function PassScanner({ teams }: { teams: Team[] }) {
+
+function beepConfirm() {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(880, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(1320, ctx.currentTime + 0.08);
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.14);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.15);
+    setTimeout(() => void ctx.close().catch(() => {}), 250);
+  } catch {
+    // Audio feedback is strictly optional.
+  }
+}
+
+export function PassScanner({
+  teams,
+  standalone = false,
+}: {
+  teams: Team[];
+  standalone?: boolean;
+}) {
   const [code, setCode] = useState(""),
     [result, setResult] = useState<ScanResult | null>(null),
     [error, setError] = useState(""),
     [note, setNote] = useState(""),
     [busy, setBusy] = useState(false),
+    [memberBusy, setMemberBusy] = useState<string | null>(null),
     [camera, setCamera] = useState(false),
+    [scanCount, setScanCount] = useState(0),
+    [search, setSearch] = useState(""),
+    [cachedTeams, setCachedTeams] = useState<CachedTeam[]>([]),
     [targets, setTargets] = useState<{ team: string; owner: string }>({
       team: "",
       owner: "",
     });
+
+  const deferredSearch = useDeferredValue(search);
   const video = useRef<HTMLVideoElement>(null),
     stream = useRef<MediaStream | null>(null),
     loop = useRef(0),
-    generation = useRef(0);
+    generation = useRef(0),
+    tokenCache = useRef(new Map<string, ScanResult>());
+
+  const syncIndex = async () => {
+    try {
+      const idx = await api("scanner");
+      if (Array.isArray(idx.teams)) setCachedTeams(idx.teams);
+    } catch {
+      // Fall back quietly to passed teams prop if passes are disabled.
+    }
+  };
+
+  useEffect(() => {
+    void syncIndex();
+  }, []);
+
   const stop = () => {
     generation.current++;
     cancelAnimationFrame(loop.current);
@@ -202,6 +341,7 @@ export function PassScanner({ teams }: { teams: Team[] }) {
     if (video.current) video.current.srcObject = null;
     setCamera(false);
   };
+
   useEffect(() => {
     const hide = () => {
       if (document.hidden) stop();
@@ -212,37 +352,276 @@ export function PassScanner({ teams }: { teams: Team[] }) {
       stop();
     };
   }, []);
+
+  const syncTeamCache = (teamId: string, updater: (m: ScanMember) => ScanMember) => {
+    setCachedTeams((prev) =>
+      prev.map((t) =>
+        t.user_id === teamId ? { ...t, members: t.members.map(updater) } : t,
+      ),
+    );
+    for (const [k, v] of tokenCache.current.entries()) {
+      if (v.person.workspace === teamId || v.team?.user_id === teamId) {
+        tokenCache.current.set(k, { ...v, members: v.members.map(updater) });
+      }
+    }
+  };
+
   const inspect = async (token: string, action = "scan") => {
+    const trimmed = token.trim();
+    if (!trimmed) return;
+    setError("");
+    setNote("");
+    setCode(trimmed);
+    const hit = action === "scan" ? tokenCache.current.get(trimmed) : null;
+    if (hit) {
+      setResult(hit);
+    } else {
+      setBusy(true);
+      setResult(null);
+    }
+    try {
+      const r: ScanResult = await api("scanner", "POST", {
+        action,
+        token: trimmed,
+      });
+      tokenCache.current.set(trimmed, r);
+      setResult(r);
+      if (action === "scan") setScanCount((n) => n + 1);
+      if (action === "revoke") {
+        setNote("Pass revoked. This QR can no longer be used.");
+        syncTeamCache(r.person.workspace, (m) =>
+          m.id === r.person.id ? { ...m, revoked: true } : m,
+        );
+      }
+      if (action === "checkin") {
+        setNote("Participant checked in.");
+        syncTeamCache(r.person.workspace, (m) =>
+          m.id === r.person.id ? { ...m, checkedIn: r.checkedIn } : m,
+        );
+      }
+    } catch (e) {
+      if (!hit) setResult(null);
+      setError(msg(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const lookupTeam = async (teamId: string, owner?: string) => {
+    stop();
+    setError("");
+    setNote("");
+    const local = cachedTeams.find((t) => t.user_id === teamId);
+    if (local) {
+      const holderMember =
+        (owner ? local.members.find((m) => m.id === owner) : null) ||
+        local.members[0];
+      setResult({
+        person: {
+          id: holderMember?.id || "",
+          name: holderMember?.name || local.name,
+          year: holderMember?.year || "1",
+          username: holderMember?.username || "",
+          team: local.name,
+          teamId: local.team_code,
+          workspace: local.user_id,
+          institution: local.college,
+          track: local.track,
+          demo: false,
+        },
+        team: {
+          user_id: local.user_id,
+          team_code: local.team_code,
+          name: local.name,
+          college: local.college,
+          track: local.track,
+          status: local.status,
+          project: local.project,
+        },
+        serial: holderMember?.serial || "DIRECT-LOOKUP",
+        expires: "",
+        checkedIn: holderMember?.checkedIn || null,
+        revoked: !!holderMember?.revoked,
+        teamStatus: local.status,
+        project: local.project,
+        members: local.members,
+      });
+    } else {
+      setBusy(true);
+    }
+    try {
+      const r: ScanResult = await api("scanner", "POST", {
+        action: "lookup",
+        team_id: teamId,
+        owner,
+      });
+      setResult(r);
+    } catch (e) {
+      if (!local) setError(msg(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggleMemberCheckin = async (member: ScanMember, undo = false) => {
+    if (!result || !member.id) return;
+    const teamId = result.team?.user_id || result.person.workspace;
+    setError("");
+    setNote("");
+    setMemberBusy(member.id);
+    const optimisticTime = undo ? null : new Date().toISOString();
+    const prevMembers = result.members;
+    setResult((cur) =>
+      cur
+        ? {
+            ...cur,
+            checkedIn:
+              cur.person.id === member.id ? optimisticTime : cur.checkedIn,
+            members: cur.members.map((m) =>
+              m.id === member.id ? { ...m, checkedIn: optimisticTime } : m,
+            ),
+          }
+        : null,
+    );
+    try {
+      const saved = await api("scanner", "POST", {
+        action: "checkin_member",
+        team_id: teamId,
+        member_id: member.id,
+        undo,
+      });
+      setResult((cur) =>
+        cur
+          ? {
+              ...cur,
+              checkedIn:
+                cur.person.id === member.id ? saved.checkedIn : cur.checkedIn,
+              members: cur.members.map((m) =>
+                m.id === member.id
+                  ? {
+                      ...m,
+                      serial: saved.serial || m.serial,
+                      checkedIn: saved.checkedIn,
+                      hasPass: true,
+                    }
+                  : m,
+              ),
+            }
+          : null,
+      );
+      syncTeamCache(teamId, (m) =>
+        m.id === member.id
+          ? {
+              ...m,
+              serial: saved.serial || m.serial,
+              checkedIn: saved.checkedIn,
+              hasPass: true,
+            }
+          : m,
+      );
+      setNote(
+        undo
+          ? `Check-in cleared for ${member.name}.`
+          : `${member.name} marked checked in.`,
+      );
+    } catch (e) {
+      setResult((cur) => (cur ? { ...cur, members: prevMembers } : null));
+      setError(msg(e));
+    } finally {
+      setMemberBusy(null);
+    }
+  };
+
+  const checkinAllMembers = async () => {
+    if (!result) return;
+    const teamId = result.team?.user_id || result.person.workspace;
     setBusy(true);
     setError("");
     setNote("");
-    setResult(null);
-    setCode(token);
     try {
-      const r = await api("passes", "POST", { action, token: token.trim() });
-      setResult(r);
-      if (action === "revoke")
-        setNote("Pass revoked. This QR can no longer be used.");
-      if (action === "checkin") setNote("Participant checked in.");
+      const res = await api("scanner", "POST", {
+        action: "checkin_team",
+        team_id: teamId,
+      });
+      const updates = new Map<
+        string,
+        { serial?: string; checkedIn: string | null }
+      >(
+        (res.updated || []).map(
+          (u: {
+            member_id: string;
+            serial?: string;
+            checkedIn: string | null;
+          }) => [u.member_id, u],
+        ),
+      );
+      setResult((cur) =>
+        cur
+          ? {
+              ...cur,
+              checkedIn:
+                updates.get(cur.person.id)?.checkedIn ?? cur.checkedIn,
+              members: cur.members.map((m) => {
+                const u = updates.get(m.id);
+                return u
+                  ? {
+                      ...m,
+                      serial: u.serial || m.serial,
+                      checkedIn: u.checkedIn,
+                      hasPass: true,
+                    }
+                  : m;
+              }),
+            }
+          : null,
+      );
+      syncTeamCache(teamId, (m) => {
+        const u = updates.get(m.id);
+        return u
+          ? {
+              ...m,
+              serial: u.serial || m.serial,
+              checkedIn: u.checkedIn,
+              hasPass: true,
+            }
+          : m;
+      });
+      setNote("All eligible team members checked in.");
     } catch (e) {
       setError(msg(e));
     } finally {
       setBusy(false);
     }
   };
+
   const start = async () => {
     stop();
     const g = generation.current;
     setError("");
+    setNote("");
     try {
-      const decode = (await import("jsqr")).default;
       if (!navigator.mediaDevices?.getUserMedia)
         throw Error(
           "Camera unavailable. Upload a QR image or paste its code instead.",
         );
+      const NativeDetector = (
+        window as unknown as {
+          BarcodeDetector?: new (opts: { formats: string[] }) => {
+            detect: (src: CanvasImageSource) => Promise<{ rawValue: string }[]>;
+          };
+        }
+      ).BarcodeDetector;
+      const detector = NativeDetector
+        ? new NativeDetector({ formats: ["qr_code"] })
+        : null;
+      const decode = detector ? null : (await import("jsqr")).default;
       const ms = await navigator.mediaDevices.getUserMedia({
         audio: false,
-        video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 } },
+        video: {
+          facingMode: { ideal: "environment" },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        },
       });
       if (g !== generation.current) {
         ms.getTracks().forEach((t) => t.stop());
@@ -256,26 +635,52 @@ export function PassScanner({ teams }: { teams: Team[] }) {
       const c = document.createElement("canvas"),
         ctx = c.getContext("2d", { willReadFrequently: true })!;
       let last = 0;
-      const tick = (t: number) => {
+      let busyFrame = false;
+      const tick = async (t: number) => {
         if (g !== generation.current) return;
-        if (t - last > 140 && v.readyState >= 2 && v.videoWidth) {
+        const interval = detector ? 55 : 70;
+        if (!busyFrame && t - last > interval && v.readyState >= 2 && v.videoWidth) {
           last = t;
-          c.width = Math.min(800, v.videoWidth);
-          c.height = Math.round((c.width * v.videoHeight) / v.videoWidth);
-          ctx.drawImage(v, 0, 0, c.width, c.height);
-          const im = ctx.getImageData(0, 0, c.width, c.height),
-            found = decode(im.data, c.width, c.height, {
-              inversionAttempts: "dontInvert",
-            });
-          if (found) {
-            stop();
-            void inspect(found.data);
-            return;
+          busyFrame = true;
+          try {
+            let foundText = "";
+            if (detector) {
+              const hits = await detector.detect(v);
+              foundText = hits[0]?.rawValue || "";
+            }
+            if (!foundText && decode) {
+              c.width = Math.min(640, v.videoWidth);
+              c.height = Math.round((c.width * v.videoHeight) / v.videoWidth);
+              ctx.drawImage(v, 0, 0, c.width, c.height);
+              const im = ctx.getImageData(0, 0, c.width, c.height);
+              const hit = decode(im.data, c.width, c.height, {
+                inversionAttempts: "dontInvert",
+              });
+              foundText = hit?.data || "";
+            }
+            if (g !== generation.current) return;
+            if (foundText) {
+              // Continuous scan stops immediately on successful decode so gate staff can check in members cleanly.
+              stop();
+              beepConfirm();
+              void inspect(foundText);
+              return;
+            }
+          } catch {
+            // Ignore transient frame decode errors and keep scanning.
+          } finally {
+            busyFrame = false;
           }
         }
-        loop.current = requestAnimationFrame(tick);
+        if (g === generation.current) {
+          loop.current = requestAnimationFrame((ts) => {
+            void tick(ts);
+          });
+        }
       };
-      loop.current = requestAnimationFrame(tick);
+      loop.current = requestAnimationFrame((ts) => {
+        void tick(ts);
+      });
     } catch (e) {
       stop();
       setError(
@@ -284,6 +689,7 @@ export function PassScanner({ teams }: { teams: Team[] }) {
       );
     }
   };
+
   const upload = async (file: File) => {
     stop();
     setResult(null);
@@ -307,6 +713,7 @@ export function PassScanner({ teams }: { teams: Team[] }) {
       const found = (await import("jsqr")).default(pix.data, c.width, c.height);
       if (!found)
         throw Error("No QR found. Upload the full pass or a sharper QR image.");
+      beepConfirm();
       await inspect(found.data);
     } catch (e) {
       setError(msg(e));
@@ -314,19 +721,78 @@ export function PassScanner({ teams }: { teams: Team[] }) {
       setBusy(false);
     }
   };
+
+  const quickMatches = useMemo(() => {
+    const q = deferredSearch.trim().toLowerCase();
+    if (!q) return [];
+    const source: CachedTeam[] = cachedTeams.length
+      ? cachedTeams
+      : teams.map((t) => ({
+          user_id: t.user_id,
+          team_code: t.team_code,
+          name: t.name,
+          college: t.college,
+          track: "",
+          status: t.status,
+          project: t.project,
+          members: t.members.map((m) => ({
+            id: m.id || "",
+            name: m.name,
+            year: m.year,
+            username: m.username || "",
+          })),
+        }));
+    return source
+      .filter((t) =>
+        (
+          t.team_code +
+          " " +
+          t.name +
+          " " +
+          t.college +
+          " " +
+          t.members
+            .map((m) => `${m.name} ${m.username} ${m.serial || ""}`)
+            .join(" ")
+        )
+          .toLowerCase()
+          .includes(q),
+      )
+      .slice(0, 6);
+  }, [deferredSearch, cachedTeams, teams]);
+
+  const checkedInCount =
+    result?.members.filter((m) => !!m.checkedIn).length || 0;
+  const eligibleCount = result?.members.filter((m) => !!m.id && !m.revoked).length || 0;
+
   return (
     <div className="admin-tool">
       <div className="admin-section-top">
         <div>
-          <div className="eyebrow">GATE CONTROL // STAFF ONLY</div>
+          <div className="eyebrow">
+            GATE CONTROL // CONTINUOUS SCANNER{scanCount ? ` · ${scanCount} SCANNED` : ""}
+          </div>
           <h3>Pass scanner</h3>
           <p>
-            Read an encrypted pass and cross-check its live identity and team
-            assignment.
+            Continuous camera scanning stops automatically on decode so you can
+            review the team and check in each member separately.
           </p>
         </div>
-        <ScanLine size={26} />
+        <div className="actions" style={{ margin: 0 }}>
+          {!standalone ? (
+            <button className="btn" onClick={() => go("scanner")}>
+              <Maximize2 size={14} />
+              Dedicated scanner
+            </button>
+          ) : (
+            <button className="btn" onClick={() => go("organizer")}>
+              Back to Admin
+            </button>
+          )}
+          <ScanLine size={24} />
+        </div>
       </div>
+
       <div className="scanner-layout">
         <div className="form-panel">
           <div className={"camera-field " + (camera ? "on" : "")}>
@@ -334,7 +800,9 @@ export function PassScanner({ teams }: { teams: Team[] }) {
             {!camera && (
               <div>
                 <ScanLine size={40} />
-                <span>SCANNER STANDBY</span>
+                <span>
+                  {result ? "DECODED · CAMERA OFF" : "SCANNER STANDBY"}
+                </span>
               </div>
             )}
             <i />
@@ -346,7 +814,11 @@ export function PassScanner({ teams }: { teams: Team[] }) {
               onClick={camera ? stop : start}
             >
               <Camera size={15} />
-              {camera ? "Stop camera" : "Start camera"}
+              {camera
+                ? "Stop camera"
+                : result
+                  ? "Scan next pass"
+                  : "Start continuous scan"}
             </button>
             <label className="btn upload-control">
               <Upload size={15} />
@@ -363,6 +835,49 @@ export function PassScanner({ teams }: { teams: Team[] }) {
               />
             </label>
           </div>
+
+          <div className="gate-form">
+            <label>
+              Instant cached lookup (Team ID, name, or @username)
+              <div className="search" style={{ margin: 0 }}>
+                <Search size={15} />
+                <input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search team or participant…"
+                />
+              </div>
+            </label>
+            {quickMatches.length > 0 && (
+              <div className="scanner-quick-list">
+                {quickMatches.map((t) => {
+                  const doneCount = t.members.filter((m) => !!m.checkedIn).length;
+                  return (
+                    <button
+                      type="button"
+                      key={t.user_id}
+                      className="scanner-quick-item"
+                      onClick={() => {
+                        setSearch("");
+                        void lookupTeam(t.user_id);
+                      }}
+                    >
+                      <div>
+                        <strong>{t.name}</strong>
+                        <small>
+                          {t.team_code} · {t.college}
+                        </small>
+                      </div>
+                      <span className="badge">
+                        {doneCount}/{t.members.length} IN
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
           <form
             className="gate-form"
             onSubmit={(e) => {
@@ -382,6 +897,7 @@ export function PassScanner({ teams }: { teams: Team[] }) {
                   setResult(null);
                 }}
                 placeholder="AR2P:…"
+                rows={2}
               />
             </label>
             <button className="btn" disabled={busy}>
@@ -389,8 +905,16 @@ export function PassScanner({ teams }: { teams: Team[] }) {
             </button>
           </form>
         </div>
+
         <div className="form-panel">
-          <div className="eyebrow">IDENTITY RESPONSE</div>
+          <div className="panel-title">
+            <div className="eyebrow">TEAM &amp; MEMBER CHECK-IN</div>
+            {result && (
+              <span className="badge">
+                {checkedInCount}/{result.members.length} CHECKED IN
+              </span>
+            )}
+          </div>
           {result ? (
             <>
               <div className={result.revoked ? "error-block" : "success"}>
@@ -403,69 +927,126 @@ export function PassScanner({ teams }: { teams: Team[] }) {
                       : "Authenticated pass"}
                 </strong>
               </div>
-              <h3>{result.person.name}</h3>
-              <p>
-                @{result.person.username} · BTech year {result.person.year}
-                <br />
-                {result.person.institution}
-              </p>
-              <div className="mini">
-                {result.person.teamId} / {result.teamStatus}
-              </div>
-              <h3>{result.person.team}</h3>
-              <p>
-                {result.person.track} ·{" "}
-                {result.project || "No proposal submitted."}
-              </p>
-              <div className="roster">
-                {result.members.map((m, i) => (
-                  <div key={i}>
-                    <span>0{i + 1}</span>
-                    <strong>{m.name}</strong>
-                    <small>Year {m.year}</small>
-                  </div>
-                ))}
+              <div className="scanner-team-head">
+                <div>
+                  <h3>{result.team?.name || result.person.team}</h3>
+                  <p>
+                    {result.person.teamId} · {result.teamStatus}
+                    <br />
+                    {result.person.institution}
+                    {result.person.track ? ` · ${result.person.track}` : ""}
+                  </p>
+                </div>
               </div>
               <p className="small">
-                {result.serial} · Valid through {result.expires.slice(0, 10)}
+                Scanned holder: <strong>{result.person.name}</strong> (@
+                {result.person.username || "member"} · BTech{" "}
+                {result.person.year}) · {result.serial}
                 <br />
-                {result.checkedIn
-                  ? "Checked in " + new Date(result.checkedIn).toLocaleString()
-                  : "Not checked in"}
+                {result.project || "No proposal submitted."}
               </p>
+
+              <div className="scanner-members">
+                <div className="scanner-members-head">
+                  <span className="mini">
+                    <UsersRound size={12} /> TEAM ROSTER CHECK-IN
+                  </span>
+                  {!result.person.demo && eligibleCount > 1 && (
+                    <button
+                      className="btn"
+                      disabled={busy || checkedInCount >= eligibleCount}
+                      onClick={checkinAllMembers}
+                    >
+                      <CheckCheck size={14} />
+                      Check in all
+                    </button>
+                  )}
+                </div>
+                {result.members.map((m, i) => {
+                  const isWorking = memberBusy === m.id;
+                  const canAct = !!m.id && !m.revoked && !result.person.demo;
+                  return (
+                    <div
+                      className={
+                        "scanner-member-row " +
+                        (m.checkedIn ? "checked" : "") +
+                        (m.id === result.person.id ? " scanned" : "")
+                      }
+                      key={m.id || i}
+                    >
+                      <span className="member-num">0{i + 1}</span>
+                      <div className="member-info">
+                        <strong>
+                          {m.name}
+                          {m.id === result.person.id ? " · SCANNED" : ""}
+                        </strong>
+                        <small>
+                          {m.username ? `@${m.username} · ` : ""}Year {m.year}
+                          {m.serial ? ` · ${m.serial}` : ""}
+                        </small>
+                        <small className="checkin-time">
+                          {m.revoked
+                            ? "Pass revoked"
+                            : m.checkedIn
+                              ? `Checked in ${new Date(m.checkedIn).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+                              : "Not checked in"}
+                        </small>
+                      </div>
+                      <div className="member-cta">
+                        {m.checkedIn ? (
+                          <button
+                            className="btn checked-btn"
+                            disabled={!canAct || isWorking || busy}
+                            onClick={() => void toggleMemberCheckin(m, true)}
+                            title="Undo check-in"
+                          >
+                            <Check size={14} />
+                            {isWorking ? "Updating…" : "Checked in"}
+                          </button>
+                        ) : (
+                          <button
+                            className="btn primary"
+                            disabled={!canAct || isWorking || busy}
+                            onClick={() => void toggleMemberCheckin(m, false)}
+                          >
+                            <Check size={14} />
+                            {isWorking ? "Checking…" : "Check in"}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
               <div className="actions">
-                <button
-                  className="btn primary"
-                  disabled={
-                    busy ||
-                    result.revoked ||
-                    !!result.checkedIn ||
-                    result.person.demo
-                  }
-                  onClick={() => inspect(code, "checkin")}
-                >
-                  Confirm check-in
+                <button className="btn primary" onClick={start} disabled={busy}>
+                  <Camera size={15} />
+                  Scan next pass
                 </button>
-                <button
-                  className="btn danger"
-                  disabled={busy || result.revoked || result.person.demo}
-                  onClick={() => {
-                    if (
-                      confirm(
-                        "Revoke this pass? The printed QR will stop working.",
+                {code.startsWith("AR2P:") && (
+                  <button
+                    className="btn danger"
+                    disabled={busy || result.revoked || result.person.demo}
+                    onClick={() => {
+                      if (
+                        confirm(
+                          "Revoke this pass? The printed QR will stop working.",
+                        )
                       )
-                    )
-                      void inspect(code, "revoke");
-                  }}
-                >
-                  Revoke pass
-                </button>
+                        void inspect(code, "revoke");
+                    }}
+                  >
+                    Revoke pass
+                  </button>
+                )}
               </div>
             </>
           ) : (
             <p>
-              Scan a pass to see the holder, team ID, track, current roster, and
-              admission status.
+              Scan a pass or search by team ID/member name. When a QR is
+              scanned, the camera turns off automatically and opens individual
+              member check-in controls.
             </p>
           )}
           <ErrorLine error={error} />
@@ -476,6 +1057,7 @@ export function PassScanner({ teams }: { teams: Team[] }) {
           )}
         </div>
       </div>
+
       <details className="form-panel">
         <summary>Reissue a participant pass</summary>
         <p>Replaces all older copies and clears the previous check-in.</p>
@@ -496,6 +1078,8 @@ export function PassScanner({ teams }: { teams: Team[] }) {
                 "Pass reissued. The participant can reload their profile.",
               );
               setResult(null);
+              tokenCache.current.clear();
+              void syncIndex();
             } catch (e) {
               setError(msg(e));
             } finally {
@@ -503,7 +1087,34 @@ export function PassScanner({ teams }: { teams: Team[] }) {
             }
           }}
         >
-          <label>Participant<select aria-label="Reissue participant" required value={targets.owner} onChange={e=>{const team=teams.find(t=>t.members.some(m=>m.id===e.target.value));setTargets({owner:e.target.value,team:team?.user_id||''})}}><option value="">Choose participant</option>{teams.flatMap(t=>t.members.filter(m=>m.id).map(m=><option key={m.id} value={m.id}>{m.name} · @{m.username}</option>))}</select></label>
+          <label>
+            Participant
+            <select
+              aria-label="Reissue participant"
+              required
+              value={targets.owner}
+              onChange={(e) => {
+                const team = teams.find((t) =>
+                  t.members.some((m) => m.id === e.target.value),
+                );
+                setTargets({
+                  owner: e.target.value,
+                  team: team?.user_id || "",
+                });
+              }}
+            >
+              <option value="">Choose participant</option>
+              {teams.flatMap((t) =>
+                t.members
+                  .filter((m) => m.id)
+                  .map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name} · @{m.username}
+                    </option>
+                  )),
+              )}
+            </select>
+          </label>
           <button className="btn" disabled={busy}>
             <RefreshCw size={14} />
             Reissue pass
@@ -516,7 +1127,7 @@ export function PassScanner({ teams }: { teams: Team[] }) {
 
 type StudioData = { pass: Layout; certificate: Layout; sample: Person };
 type DesignKind = "pass" | "certificate";
-export function DesignStudio({onAssign}:{onAssign:()=>void}) {
+export function DesignStudio({ onAssign }: { onAssign: () => void }) {
   const [data, setData] = useState<StudioData | null>(null),
     [kind, setKind] = useState<DesignKind>("pass"),
     [draft, setDraft] = useState<Layout | null>(null),
@@ -593,7 +1204,9 @@ export function DesignStudio({onAssign}:{onAssign:()=>void}) {
           <div className="eyebrow">LATVERIAN PRINT WORKS</div>
           <h3>Credential studio</h3>
           <p>
-            Design a pass or certificate on a fixed pixel canvas. Passes use the latest saved layout; previously issued PDFs keep their signed design.
+            Design a pass or certificate. Uploading background artwork adapts
+            the canvas and PDF dimensions to your image&apos;s natural aspect
+            ratio without cropping.
           </p>
         </div>
         <Palette size={24} />
@@ -617,7 +1230,8 @@ export function DesignStudio({onAssign}:{onAssign:()=>void}) {
           <div className="studio-meta">
             <span>PROOF / NOT VALID FOR ENTRY</span>
             <span>
-              {draft.paper.label} · {draft.paper.widthMm} × {draft.paper.heightMm} MM
+              {draft.paper.label} · {draft.paper.widthMm} ×{" "}
+              {draft.paper.heightMm} MM
             </span>
           </div>
           <Artwork
@@ -626,17 +1240,53 @@ export function DesignStudio({onAssign}:{onAssign:()=>void}) {
             title={
               kind === "pass"
                 ? "SIMULATION ACCESS"
-                : draft.awardTitle||'Certificate of participation'
+                : draft.awardTitle || "Certificate of participation"
             }
             token="AARAMBH DESIGN PROOF — NOT A VALID CREDENTIAL"
             foot="DESIGN PROOF   //   SAMPLE DATA"
           />
           <p className="small">
-            {draft.width} × {draft.height} px · Origin: top left. Default text and QR zones are inset from the frame; custom layers remain freely positionable.
+            {draft.width} × {draft.height} px · Origin: top left. Canvas
+            matches the active background ratio with zero cropping.
           </p>
         </div>
         <div className="form-panel studio-controls">
-          {kind==='pass'?<label className="release-control"><input type="checkbox" role="switch" aria-label="Enable participant passes" checked={!!draft.enabled} onChange={e=>setDraft({...draft,enabled:e.target.checked})}/><span>Enable participant passes<small>Release to every participant profile. No team selection required.</small></span></label>:<label>Default award title<input maxLength={150} required value={draft.awardTitle||''} onChange={e=>setDraft({...draft,awardTitle:e.target.value})}/><small>This is the preview default. Choose each group's actual award in Certificates.</small></label>}
+          {kind === "pass" ? (
+            <label className="release-control">
+              <input
+                type="checkbox"
+                role="switch"
+                aria-label="Enable participant passes"
+                checked={!!draft.enabled}
+                onChange={(e) =>
+                  setDraft({ ...draft, enabled: e.target.checked })
+                }
+              />
+              <span>
+                Enable participant passes
+                <small>
+                  Release to every participant profile. No team selection
+                  required.
+                </small>
+              </span>
+            </label>
+          ) : (
+            <label>
+              Default award title
+              <input
+                maxLength={150}
+                required
+                value={draft.awardTitle || ""}
+                onChange={(e) =>
+                  setDraft({ ...draft, awardTitle: e.target.value })
+                }
+              />
+              <small>
+                This is the preview default. Choose each group&apos;s actual
+                award in Certificates.
+              </small>
+            </label>
+          )}
 
           <div className="eyebrow">
             <SlidersHorizontal size={13} /> LAYER INSPECTOR
@@ -709,29 +1359,53 @@ export function DesignStudio({onAssign}:{onAssign:()=>void}) {
                   <option value="Serif">Editorial serif</option>
                 </select>
               </label>
-              <label>Text alignment<select aria-label="Text alignment" value={f.align||'left'} onChange={e=>setDraft({...draft,fields:{...draft.fields,[layer]:{...f,align:e.target.value as typeof f.align}}})}><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select></label>
+              <label>
+                Text alignment
+                <select
+                  aria-label="Text alignment"
+                  value={f.align || "left"}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      fields: {
+                        ...draft.fields,
+                        [layer]: {
+                          ...f,
+                          align: e.target.value as typeof f.align,
+                        },
+                      },
+                    })
+                  }
+                >
+                  <option value="left">Left</option>
+                  <option value="center">Center</option>
+                  <option value="right">Right</option>
+                </select>
+              </label>
             </>
           )}
           <label>
-            Background image <small>PNG / JPEG · cover-cropped to canvas</small>
+            Background image{" "}
+            <small>PNG / JPEG / WebP · adapts canvas to image ratio</small>
             <input
               type="file"
-              accept="image/png,image/jpeg"
+              accept="image/png,image/jpeg,image/webp"
               onChange={async (e) => {
                 const file = e.target.files?.[0];
+                e.target.value = "";
                 if (!file) return;
                 setErr("");
+                setNote("");
                 try {
-                  const src = await resizedBackground(
-                    file,
-                    draft.width,
-                    draft.height,
-                  );
-                  setImage(src.split(",")[1]);
+                  const nextLayout = await adaptiveBackground(file, kind, draft);
+                  setImage(nextLayout.background.split(",")[1]);
                   setReset(false);
-                  setDraft({ ...draft, background: src });
-                } catch (e) {
-                  setErr(msg(e));
+                  setDraft(nextLayout);
+                  setNote(
+                    `Canvas adapted to ${nextLayout.width} × ${nextLayout.height} px (uncropped).`,
+                  );
+                } catch (x) {
+                  setErr(msg(x));
                 }
               }}
             />
@@ -739,14 +1413,22 @@ export function DesignStudio({onAssign}:{onAssign:()=>void}) {
           <button
             className="text-link"
             onClick={() => {
+              const defW = kind === "pass" ? 1011 : 1782;
+              const defH = kind === "pass" ? 638 : 1260;
+              const restored = scaleLayoutToSize(draft, defW, defH, kind);
+              restored.paper =
+                kind === "pass"
+                  ? { label: "CR80 / PVC", widthMm: 85.6, heightMm: 53.98 }
+                  : { label: "A4 landscape", widthMm: 297, heightMm: 210 };
+              restored.custom = false;
+              restored.background = "/art/" + kind + "-template.jpg?print=3";
               setImage("");
               setReset(true);
-              setDraft({
-                ...draft,
-                background: "/art/" + kind + "-template.jpg?print=3",
-              });
+              setDraft(restored);
+              setNote("Default background and aspect ratio restored.");
             }}
           >
+            <RotateCcw size={13} />
             Restore original background
           </button>
           <div className="actions">
@@ -777,7 +1459,7 @@ export function DesignStudio({onAssign}:{onAssign:()=>void}) {
               }}
             >
               <Save size={14} />
-              Save template
+              {busy ? "Saving…" : "Save template"}
             </button>
           </div>
         </div>
@@ -788,7 +1470,26 @@ export function DesignStudio({onAssign}:{onAssign:()=>void}) {
           {note}
         </div>
       )}
-      {kind==='certificate'&&<div className="form-panel"><div className="panel-title"><FileBadge size={18}/><h3>Assign this certificate</h3></div><p>Save the design, then select or import recipients in the Certificates table. Their individual documents are prepared automatically on profile access.</p><button className="btn primary" disabled={dirty||busy} onClick={onAssign}>Open recipient table</button></div>}
+      {kind === "certificate" && (
+        <div className="form-panel">
+          <div className="panel-title">
+            <FileBadge size={18} />
+            <h3>Assign this certificate</h3>
+          </div>
+          <p>
+            Save the design, then select or import recipients in the
+            Certificates table. Their individual documents are prepared in
+            parallel on profile access.
+          </p>
+          <button
+            className="btn primary"
+            disabled={dirty || busy}
+            onClick={onAssign}
+          >
+            Open recipient table
+          </button>
+        </div>
+      )}
     </div>
   );
 }

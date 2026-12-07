@@ -41,6 +41,7 @@ const names: Record<string, string> = {
   verify: "Verification",
   portal: "Participant portal",
   organizer: "Admin panel",
+  scanner: "Pass scanner",
 };
 const route = () => {
   const h = location.hash.slice(1).split("?")[0];
@@ -143,7 +144,7 @@ export default function App() {
   );
   return (
     <>
-      {data && !["portal", "organizer", "verify"].includes(page) && <DotGridBackdrop />}
+      {data && !["portal", "organizer", "scanner", "verify"].includes(page) && <DotGridBackdrop />}
       <header className="topbar">
         <div className="nav-inner">
           <a className="brand-link" href="#overview" aria-label="Aarambh home">
@@ -241,7 +242,7 @@ export default function App() {
                   track={setTrack}
                 />
               ) : (
-                <div className={"sub-page"+(["portal","organizer"].includes(page)?" rr-block":"")} key={page}>
+                <div className={"sub-page"+(["portal","organizer","scanner"].includes(page)?" rr-block":"")} key={page}>
                   <SectionHead
                     n={
                       page === "tracks"
@@ -310,8 +311,8 @@ export default function App() {
                     <Verify />
                   ) : !sessionReady ? (
                     <Load />
-                  ) : page === "organizer" ? (
-                    <Organizer key={user?.id||'signed-out'} data={data} user={user} refresh={refresh} />
+                  ) : page === "organizer" || page === "scanner" ? (
+                    <Organizer key={user?.id||'signed-out'} data={data} user={user} refresh={refresh} standaloneScanner={page === "scanner"} />
                   ) : (
                     <Portal key={user?.id||'signed-out'} data={data} user={user} />
                   )}

@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {useDeferredValue,useMemo,useState} from 'react';
 import {UsersRound,Plus,Edit3,Trash2,Search,Save,ChevronDown,CalendarDays,ShieldCheck,RefreshCw,ArrowRight,SlidersHorizontal} from 'lucide-react';
 import {api,msg} from '../lib/client';
 import type {Team,Hub,EventInfo} from '../lib/client';
@@ -9,8 +9,9 @@ type Member=Team['members'][number];
 type Entry={team:Team;member:Member;index:number};
 export function ParticipantDirectory({teams,data,refresh}:{teams:Team[];data:Hub;refresh:()=>Promise<void>}){
  const [query,search]=useState(''),[filter,setFilter]=useState('all'),[editor,setEditor]=useState<Entry|'new'|null>(null),[remove,setRemove]=useState<Entry|null>(null),[teamId,setTeam]=useState('new'),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
- const entries=teams.flatMap(team=>team.members.map((member,index)=>({team,member,index})));
- const visible=entries.filter(e=>(filter==='all'||e.team.user_id===filter)&&[e.member.name,e.member.username,e.team.name,e.team.college].join(' ').toLowerCase().includes(query.toLowerCase()));
+ const entries=useMemo(()=>teams.flatMap(team=>team.members.map((member,index)=>({team,member,index}))),[teams]);
+ const deferredQuery=useDeferredValue(query);
+ const visible=useMemo(()=>{const q=deferredQuery.trim().toLowerCase();return entries.filter(e=>(filter==='all'||e.team.user_id===filter)&&(!q||[e.member.name,e.member.username,e.team.name,e.team.college,e.team.team_code].join(' ').toLowerCase().includes(q)));},[entries,filter,deferredQuery]);
  const target=(e:Entry)=>({team_id:e.team.user_id,member_id:e.member.id||null,index:e.index,original_name:e.member.name,original_year:e.member.year});
  const start=(e:Entry|'new')=>{setError('');setNotice('');setTeam(e==='new'?(teams.find(t=>t.members.length<5)?.user_id||'new'):e.team.user_id);setEditor(e)};
  const submit=async(e:React.FormEvent<HTMLFormElement>)=>{e.preventDefault();if(!editor)return;setError('');setBusy(true);const f=new FormData(e.currentTarget);try{

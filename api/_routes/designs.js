@@ -17,6 +17,7 @@ export default async function handler(req, res) {
       const k = req.query.image;
       const d = await design(k);
       res.setHeader("Content-Type", "image/jpeg");
+      res.setHeader("Cache-Control", "private, max-age=300, stale-while-revalidate=600");
       res.setHeader("X-Content-Type-Options", "nosniff");
       return res.send(await backgroundBytes(k, d));
     }

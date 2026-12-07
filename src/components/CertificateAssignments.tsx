@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import {
   CheckCheck,
   FileBadge,
@@ -11,7 +11,7 @@ import {
   Share2,
   ExternalLink,
 } from "lucide-react";
-import { api, msg } from "../lib/client";
+import { api, downloadFile, msg, runPool } from "../lib/client";
 import type { Cert, Team } from "../lib/client";
 import { Artwork } from "./CredentialDesk";
 import type { Person } from "../lib/credentialCanvas";
@@ -107,15 +107,21 @@ export function AssignmentDesk({
         ]
       : live;
   }, [teams, template]);
-  const assignments = new Map(
-    certs.filter((c) => c.recipientId).map((c) => [c.recipientId, c]),
+  const deferredSearch = useDeferredValue(search);
+  const assignments = useMemo(
+    () =>
+      new Map(
+        certs.filter((c) => c.recipientId).map((c) => [c.recipientId, c]),
+      ),
+    [certs],
   );
-  const filtered = directory.filter((p) =>
-    [p.name, p.username, p.team]
-      .join(" ")
-      .toLowerCase()
-      .includes(search.trim().toLowerCase()),
-  );
+  const filtered = useMemo(() => {
+    const q = deferredSearch.trim().toLowerCase();
+    if (!q) return directory;
+    return directory.filter((p) =>
+      [p.name, p.username, p.team].join(" ").toLowerCase().includes(q),
+    );
+  }, [directory, deferredSearch]);
   const sameAward = (id: string) =>
     assignments.get(id)?.title.trim().toLowerCase() === title.toLowerCase();
   const eligible = filtered.filter((p) => !sameAward(p.id));
@@ -500,6 +506,7 @@ export function CertificateWallet({ demo }: { demo: boolean }) {
     [error, setError] = useState(""),
     [share, setShare] = useState<Cert | null>(null),
     [message, setMessage] = useState(""),
+    [downloading, setDownloading] = useState<string | null>(null),
     [attempt, retry] = useState(0);
   useEffect(() => {
     let live = true;
@@ -512,13 +519,15 @@ export function CertificateWallet({ demo }: { demo: boolean }) {
         setItems(rows);
         setLoading(false);
         const pending = rows.filter((c) => c.pending && !c.revoked);
-        for (const c of pending) {
-          if (!live) return;
-          await api("certificates?prepare=" + encodeURIComponent(c.id));
-        }
-        if (pending.length && live) {
-          rows = await api("certificates");
-          if (live) setItems(rows);
+        if (pending.length) {
+          await runPool(pending, 4, async (c) => {
+            if (!live) return;
+            await api("certificates?prepare=" + encodeURIComponent(c.id));
+          });
+          if (live) {
+            rows = await api("certificates");
+            if (live) setItems(rows);
+          }
         }
       } catch (e) {
         if (live) setError(msg(e));
@@ -533,10 +542,24 @@ export function CertificateWallet({ demo }: { demo: boolean }) {
   }, [attempt]);
   const controls = (c: Cert) => (
     <div className="cert-actions">
-      <a className="btn" href={c.url} download>
+      <button
+        className="btn primary"
+        disabled={downloading === c.id}
+        onClick={async () => {
+          setDownloading(c.id);
+          setError("");
+          try {
+            await downloadFile(c.url, c.id + ".pdf");
+          } catch (e) {
+            setError(msg(e));
+          } finally {
+            setDownloading(null);
+          }
+        }}
+      >
         <Download size={14} />
-        Download PDF
-      </a>
+        {downloading === c.id ? "Preparing PDF…" : "Download PDF"}
+      </button>
       <button
         className="btn"
         onClick={async () => {

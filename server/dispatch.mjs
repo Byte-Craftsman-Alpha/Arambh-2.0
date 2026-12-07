@@ -12,6 +12,7 @@ const routes=new Map([
   ['passes',()=>import('../api/_routes/passes.js')],
   ['designs',()=>import('../api/_routes/designs.js')],
   ['imports',()=>import('../api/_routes/imports.js')],
+  ['scanner',()=>import('../api/_routes/scanner.js')],
 ]);
 export default async function dispatch(req,res){
   res.setHeader('Cache-Control','private, no-store, max-age=0');

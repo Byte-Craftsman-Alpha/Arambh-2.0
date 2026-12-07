@@ -1,5 +1,5 @@
 /* Motion layer: the event console remains usable without animation or video. */
-:root{--orbit-ease:cubic-bezier(.2,.78,.22,1);--traverse:0}
+:root{--orbit-ease:cubic-bezier(.22,1,.36,1);--traverse:0}
 .motion-switch{display:inline-flex;align-items:center;gap:6px;padding:1px 12px 1px 0;margin-right:4px;border-right:1px solid #344036;font:8px var(--mono);letter-spacing:.8px;color:#8e9b8e;line-height:1.5}
 .motion-switch[aria-pressed=true] svg{color:#bacba9}.motion-switch:disabled{cursor:default}.motion-switch:hover{color:var(--lime)}
 .hero-rift{pointer-events:none;overflow:hidden;mask-image:url('/art/doom-occlusion.svg');mask-repeat:no-repeat;mask-size:cover;mask-position:50% 23%;z-index:-3}

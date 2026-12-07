@@ -1,16 +1,90 @@
 import { useRef, useState } from "react";
 import { Upload, Download, Check, FileSpreadsheet } from "lucide-react";
-import { api, msg } from "../lib/client";
+import { api, msg, runPool } from "../lib/client";
 import { ErrorLine } from "./UI";
+
 const headers = {
-  teams: ["team_id", "name", "college", "track_id"],
+  teams: [
+    "team_id",
+    "name",
+    "college",
+    "track_id",
+    "project",
+    "deck",
+    "video",
+    "can_edit",
+    "status",
+  ],
+  submissions: ["team_id", "project", "deck", "video", "can_edit", "status"],
   participants: ["team_id", "name", "year", "username", "password"],
   results: ["team_id", "rank", "project"],
   posts: ["kind", "title", "body", "link"],
 };
+
+const requiredHeaders = {
+  teams: ["team_id", "name", "college", "track_id"],
+  submissions: ["team_id"],
+  participants: ["team_id", "name", "year", "username", "password"],
+  results: ["team_id", "rank", "project"],
+  posts: ["kind", "title", "body"],
+};
+
+const labels: Record<Kind, string> = {
+  teams: "Teams (Create / Update)",
+  submissions: "Team submissions (Proposal, Links, Permission & Status)",
+  participants: "Participants",
+  results: "Results",
+  posts: "Posts",
+};
+
+const headerAliases: Record<string, string> = {
+  team_id: "team_id",
+  "team id": "team_id",
+  teamid: "team_id",
+  name: "name",
+  "team name": "name",
+  "full name": "name",
+  college: "college",
+  institution: "college",
+  track_id: "track_id",
+  "track id": "track_id",
+  track: "track_id",
+  project: "project",
+  "project proposal": "project",
+  proposal: "project",
+  deck: "deck",
+  "presentation link": "deck",
+  presentation: "deck",
+  "ppt link": "deck",
+  video: "video",
+  "concept video link": "video",
+  "video link": "video",
+  can_edit: "can_edit",
+  "permission to edit": "can_edit",
+  permission_to_edit: "can_edit",
+  "edit permission": "can_edit",
+  allow_edit: "can_edit",
+  status: "status",
+  year: "year",
+  "btech year": "year",
+  username: "username",
+  password: "password",
+  rank: "rank",
+  kind: "kind",
+  title: "title",
+  body: "body",
+  link: "link",
+};
+
+function normalizeKey(raw: string) {
+  const k = raw.trim().toLowerCase().replace(/\s+/g, " ");
+  return headerAliases[k] || raw.trim();
+}
+
 type Kind = keyof typeof headers;
 type Row = Record<string, string>;
 type Review = { row: number; label: string; issues: string[] };
+
 function parse(content: string): Row[] {
   const s = content.replace(/^\ufeff/, "").trim();
   if (s.startsWith("[")) {
@@ -22,7 +96,7 @@ function parse(content: string): Row[] {
       throw new Error("Use an array of records.");
     return a.map((r) =>
       Object.fromEntries(
-        Object.entries(r).map(([k, v]) => [k, String(v ?? "")]),
+        Object.entries(r).map(([k, v]) => [normalizeKey(k), String(v ?? "")]),
       ),
     );
   }
@@ -51,7 +125,7 @@ function parse(content: string): Row[] {
   if (quoted) throw Error("Unclosed quoted CSV field.");
   line.push(v);
   if (line.some((x) => x.trim())) rows.push(line);
-  const keys = (rows.shift() || []).map((x) => x.trim());
+  const keys = (rows.shift() || []).map(normalizeKey);
   if (new Set(keys).size !== keys.length || keys.includes(""))
     throw Error("CSV headers must be unique and non-empty.");
   return rows.map((r, i) => {
@@ -60,9 +134,11 @@ function parse(content: string): Row[] {
     return Object.fromEntries(keys.map((k, j) => [k, r[j]]));
   });
 }
+
 export function BulkImport({ refresh }: { refresh: () => Promise<void> }) {
   const [kind, setKind] = useState<Kind>("teams"),
     [content, setContent] = useState(""),
+    [updateExisting, setUpdateExisting] = useState(true),
     [review, setReview] = useState<Review[]>([]),
     [rows, setRows] = useState<Row[]>([]),
     [err, setErr] = useState(""),
@@ -86,12 +162,13 @@ export function BulkImport({ refresh }: { refresh: () => Promise<void> }) {
       const parsed = parse(content);
       if (!parsed.length || parsed.length > 25)
         throw Error("Import 1–25 records at a time.");
-      const required = headers[kind].filter((k) => k !== "link");
+      const required = requiredHeaders[kind];
       if (parsed.some((r) => required.some((k) => !(k in r))))
         throw Error("Required columns: " + required.join(", "));
       const r = await api("imports", "POST", {
         action: "preview",
         kind,
+        updateExisting,
         rows: parsed,
       });
       setRows(parsed);
@@ -107,15 +184,16 @@ export function BulkImport({ refresh }: { refresh: () => Promise<void> }) {
       setBusy(false);
     }
   };
+  const completed = out.filter(Boolean).length;
   return (
     <div className="admin-tool">
       <div className="admin-section-top">
         <div>
-          <div className="eyebrow">DATA INTAKE // BATCH OPERATIONS</div>
+          <div className="eyebrow">DATA INTAKE // PARALLEL BATCH OPERATIONS</div>
           <h3>Bulk import</h3>
           <p>
-            Import teams first, then participants and results using their team
-            IDs.
+            Import teams, update team submissions &amp; permissions, or add
+            participants, results, and posts in parallel.
           </p>
         </div>
         <FileSpreadsheet size={25} />
@@ -132,13 +210,28 @@ export function BulkImport({ refresh }: { refresh: () => Promise<void> }) {
               reset();
             }}
           >
-            {Object.keys(headers).map((k) => (
+            {(Object.keys(headers) as Kind[]).map((k) => (
               <option value={k} key={k}>
-                {k.charAt(0).toUpperCase() + k.slice(1)}
+                {labels[k]}
               </option>
             ))}
           </select>
         </label>
+        {kind === "teams" && (
+          <label className="checkbox">
+            <input
+              type="checkbox"
+              disabled={busy || run}
+              checked={updateExisting}
+              onChange={(e) => {
+                setUpdateExisting(e.target.checked);
+                reset();
+              }}
+            />
+            Update existing teams when Team ID already exists (proposal, links,
+            permission to edit, status)
+          </label>
+        )}
         <div className="actions">
           <label className="btn upload-control">
             <Upload size={14} />
@@ -167,10 +260,12 @@ export function BulkImport({ refresh }: { refresh: () => Promise<void> }) {
           <button
             className="btn"
             onClick={() => {
+              const sample =
+                kind === "submissions"
+                  ? "team_id,Project proposal,Presentation link,Concept video link,permission to edit,status\r\n"
+                  : headers[kind].join(",") + "\r\n";
               const url = URL.createObjectURL(
-                new Blob([headers[kind].join(",") + "\r\n"], {
-                  type: "text/csv",
-                }),
+                new Blob([sample], { type: "text/csv" }),
               );
               const a = document.createElement("a");
               a.href = url;
@@ -194,15 +289,21 @@ export function BulkImport({ refresh }: { refresh: () => Promise<void> }) {
               setContent(e.target.value);
               reset();
             }}
-            placeholder={headers[kind].join(",")}
+            placeholder={
+              kind === "submissions"
+                ? "team_id,Project proposal,Presentation link,Concept video link,permission to edit,status"
+                : headers[kind].join(",")
+            }
             rows={6}
           />
         </label>
         <p className="small">
-          Up to 25 rows · Teams: unique 3–32 character ID and track number.
-          Participants: year 1 or 2 and a unique 12+ character initial password.
-          Results: rank 1–3. Posts: Article or Social. Imports never overwrite
-          existing records.
+          Up to 25 rows · Supports friendly headers (
+          <code>Project proposal</code>, <code>Presentation link</code>,{" "}
+          <code>Concept video link</code>, <code>permission to edit</code>,{" "}
+          <code>status</code>). Status accepts Under review, Shortlisted, Not
+          shortlisted, or Completed; permission accepts yes/no, allow/lock, or
+          auto.
         </p>
         <button
           className="btn"
@@ -220,6 +321,16 @@ export function BulkImport({ refresh }: { refresh: () => Promise<void> }) {
         )}
         {review.length > 0 && (
           <>
+            {(run || completed > 0) && (
+              <div className="progress-track" aria-label="Import progress">
+                <div
+                  className="progress-fill"
+                  style={{
+                    width: `${Math.round((completed / review.length) * 100)}%`,
+                  }}
+                />
+              </div>
+            )}
             <div className="bulk-review">
               {review.map((r, i) => (
                 <div className="list-row" key={i}>
@@ -238,23 +349,45 @@ export function BulkImport({ refresh }: { refresh: () => Promise<void> }) {
                 onClick={async () => {
                   setRun(true);
                   stop.current = false;
-                  const statuses: string[] = [];
+                  const statuses = new Array(rows.length).fill("");
+                  const chunkSize = 8;
+                  const chunks: { start: number; slice: Row[] }[] = [];
+                  for (let i = 0; i < rows.length; i += chunkSize) {
+                    chunks.push({ start: i, slice: rows.slice(i, i + chunkSize) });
+                  }
                   let ok = 0;
-                  for (const row of rows) {
-                    if (stop.current) break;
+                  let processed = 0;
+                  // Run independent chunks in parallel (for participants, single batch avoids cross-chunk team collisions).
+                  const concurrency = kind === "participants" ? 1 : 2;
+                  await runPool(chunks, concurrency, async ({ start, slice }) => {
+                    if (stop.current) return;
                     try {
-                      await api("imports", "POST", {
+                      const res = await api("imports", "POST", {
                         action: "apply",
                         kind,
-                        rows: [row],
+                        updateExisting,
+                        rows: slice,
                       });
-                      statuses.push("Imported");
-                      ok++;
+                      const list = res.results || [];
+                      list.forEach(
+                        (
+                          item: { row: number; ok: boolean; message: string },
+                          idx: number,
+                        ) => {
+                          statuses[start + idx] = item.message || (item.ok ? "Imported" : "Failed");
+                          if (item.ok) ok++;
+                          processed++;
+                        },
+                      );
                     } catch (x) {
-                      statuses.push(msg(x));
+                      const message = msg(x);
+                      slice.forEach((_, idx) => {
+                        statuses[start + idx] = message;
+                        processed++;
+                      });
                     }
                     setOut([...statuses]);
-                  }
+                  });
                   setRun(false);
                   setRows([]);
                   setContent("");
@@ -266,11 +399,11 @@ export function BulkImport({ refresh }: { refresh: () => Promise<void> }) {
                     );
                   }
                   setNote(
-                    `${ok} imported · ${statuses.length - ok} failed · ${review.length - statuses.length} not processed. Local file contents cleared.`,
+                    `${ok} imported · ${processed - ok} failed · ${review.length - processed} not processed.`,
                   );
                 }}
               >
-                {run ? "Importing…" : `Import ${review.length} rows`}
+                {run ? "Importing in parallel…" : `Import ${review.length} rows`}
               </button>
               {run && (
                 <button
@@ -279,14 +412,13 @@ export function BulkImport({ refresh }: { refresh: () => Promise<void> }) {
                     stop.current = true;
                   }}
                 >
-                  Stop after current row
+                  Stop after current batch
                 </button>
               )}
             </div>
             <p className="small">
-              Each row commits independently. A stopped or partially successful
-              import does not roll back successful rows. Passwords are never
-              displayed in the review.
+              Processed in parallel server batches for fast throughput.
+              Passwords are never displayed in the review.
             </p>
           </>
         )}

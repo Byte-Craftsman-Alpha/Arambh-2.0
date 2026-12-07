@@ -133,7 +133,7 @@ export default async function handler(req, res) {
       if(!(await currentRecords([c],helpers,owners)).has(c.id))fail(410,'This certificate was superseded by a different award.');
       if(req.query.prepare){if(!recordData.assigned||recordData.recipientId!==a.user.id)fail(403,'Only the assigned recipient may prepare this certificate.');const ready=await prepareAssigned(c,helpers);return res.json({id:code,ready:!!ready.digest});}
       if(!c.digest)fail(409,'The participant’s profile has not prepared this document yet.');
-      if(req.query.artwork){if(!recordData.edition)fail(404,'No template preview is available.');res.setHeader('Content-Type','image/jpeg');return res.send(await backgroundBytes('certificate',recordData.edition));}
+      if(req.query.artwork){if(!recordData.edition)fail(404,'No template preview is available.');res.setHeader('Content-Type','image/jpeg');res.setHeader('Cache-Control','private, max-age=300, stale-while-revalidate=600');return res.send(await backgroundBytes('certificate',recordData.edition));}
       const pdf=take(await db.storage.from(recordData.secure?BUCKET:'aarambh-certificates').download(recordData.path));
       const stored=Buffer.from(await pdf.arrayBuffer());const bytes=recordData.secure?openBytes(stored,'certificate-file/'+c.id):stored;
       if(hash(bytes)!==c.digest)fail(422,'The stored PDF no longer matches its signed record.');
@@ -153,29 +153,33 @@ export default async function handler(req, res) {
       const rows = take(await q);
       if (!rows.length) return res.json([]);
       const key = await issuer();
-      const trusted=rows.filter(c=>signed(c,key));const recipients=await ownersFor(trusted,helpers);const current=await currentRecords(trusted,helpers,recipients);
+      const trusted=rows.filter(c=>signed(c,key));
+      const [recipients, current] = await Promise.all([
+        ownersFor(trusted, helpers),
+        null,
+      ]);
+      const active = await currentRecords(trusted, helpers, recipients);
       return res.json(
-        await Promise.all(
-          trusted
-            .filter(c=>current.has(c.id))
-            .filter(c=>a.staff||recipients.get(c.id)===a.user.id)
-            .filter(c=>!a.demo||c.digest===SAMPLE_DIGEST||record(c).demoGenerated)
-            .map(async (c) => {
-              let r = record(c);
-              return {
-                id: r.code,
-                recipient: r.recipient,
-                title: r.title,
-                team_id: r.team_id,
-                revoked: r.revoked,
-                created_at: r.created_at,
-                verification:r.verification||'',
-                assigned:!!r.assigned,pending:!r.digest,recipientId:recipients.get(c.id),certificateType:r.awardType||describeAward(r.title).kind,
-                preview:r.assigned&&r.digest&&!r.revoked&&req.query.all!=='1'?{person:r.person,layout:{...r.edition.layout,revision:r.edition.revision,background:'/api/certificates?artwork='+encodeURIComponent(r.code)}}:null,
-                url: r.revoked||!r.digest ? "" : '/api/certificates?download='+encodeURIComponent(r.code),
-              };
-            }),
-        ),
+        trusted
+          .filter(c=>active.has(c.id))
+          .filter(c=>a.staff||recipients.get(c.id)===a.user.id)
+          .map((c) => {
+            const r = record(c);
+            if (a.demo && c.digest !== SAMPLE_DIGEST && !r.demoGenerated) return null;
+            return {
+              id: r.code,
+              recipient: r.recipient,
+              title: r.title,
+              team_id: r.team_id,
+              revoked: r.revoked,
+              created_at: r.created_at,
+              verification:r.verification||'',
+              assigned:!!r.assigned,pending:!r.digest,recipientId:recipients.get(c.id),certificateType:r.awardType||describeAward(r.title).kind,
+              preview:r.assigned&&r.digest&&!r.revoked&&req.query.all!=='1'?{person:r.person,layout:{...r.edition.layout,revision:r.edition.revision,background:'/api/certificates?artwork='+encodeURIComponent(r.code)}}:null,
+              url: r.revoked||!r.digest ? "" : '/api/certificates?download='+encodeURIComponent(r.code),
+            };
+          })
+          .filter(Boolean),
       );
     }
     if (req.method === "PUT") {

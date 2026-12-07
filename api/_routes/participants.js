@@ -1,6 +1,7 @@
 import db from '../_lib/db-client.js';
 import { randomUUID } from 'node:crypto';
 import { auth,cors,done,fail,take,text } from '../_lib/access.js';
+import { invalidate, invalidatePrefix } from '../_lib/cache.js';
 import { readTeam,storeTeam } from '../_lib/vault.js';
 import { DEMO_ID, ADMIN_USERNAME, DEMO_USERNAME } from '../_lib/portal-session.js';
 import {addRef,fallbackCode,cleanCode,codeValid} from '../_lib/credentials.js';
@@ -53,6 +54,7 @@ export default async function handler(req,res){
    try{
     if(fresh){take(await db.from('ar_teams').insert(storeTeam({user_id:id,name,college,email,track_id,members:[member],project:'',deck:'',video:'',status:'Under review'},id)).select('user_id').single());try{await addRef(id,teamCode)}catch(e){await db.from('ar_teams').delete().eq('user_id',id);throw e}}
     else await saveMembers(current.raw,[...current.team.members,member]);
+    invalidate('team:'+id);invalidatePrefix('scanner:');
    }catch(e){await db.auth.admin.deleteUser(member.id);throw e}
    return res.status(201).json({team_id:id,member});
   }
@@ -66,12 +68,14 @@ export default async function handler(req,res){
    await saveMembers(raw,team.members.filter((_,i)=>i!==idx));
    if(old.id)take(await db.from('ar_passes').delete().eq('owner',old.id));
    if(account){const r=await db.auth.admin.deleteUser(account.id);if(r.error)console.error('Removed roster membership; Auth cleanup requires operator attention.');}
+   invalidate('team:'+team.user_id);invalidatePrefix('scanner:');
    return res.json({ok:true});
   }
   const m=participant(b);uniqueName(team.members,m.name,idx);
   if(b.password){validPassword(b.password);if(!account)fail(400,'This legacy roster entry has no assigned login.');}
   const next=team.members.map((v,i)=>i===idx?{...v,...m}:v);
   await saveMembers(raw,next);
+  invalidate('team:'+team.user_id);invalidatePrefix('scanner:');
   if(b.password){const r=await db.auth.admin.updateUserById(account.id,{password:b.password,app_metadata:{...account.app_metadata,aarambh_session_epoch:randomUUID()}});if(r.error)fail(400,'The profile was updated, but the password reset was not accepted.');}
   return res.json({team_id:team.user_id,member:next[idx]});
  }catch(e){done(res,e)}

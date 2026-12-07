@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import type { PortalUser } from "../lib/client";
 import {
   Plus,
@@ -11,7 +11,7 @@ import {
   Trash2,
   Download,
 } from "lucide-react";
-import { api, signOut, msg, file64 } from "../lib/client";
+import { api, downloadFile, signOut, msg, file64 } from "../lib/client";
 import type { Hub, Team, Post, Cert } from "../lib/client";
 import { AuthForm, TeamForm } from "./Account";
 import { Load, ErrorLine, Modal, Empty } from "./UI";
@@ -23,12 +23,14 @@ export function Organizer({
   data,
   user,
   refresh,
+  standaloneScanner = false,
 }: {
   data: Hub;
   user: PortalUser | null;
   refresh: () => Promise<void>;
+  standaloneScanner?: boolean;
 }) {
-  const [tab, setTab] = useState("Participants"),
+  const [tab, setTab] = useState(standaloneScanner ? "Pass scanner" : "Participants"),
     [teams, setTeams] = useState<Team[]>([]),
     [certs, setCerts] = useState<Cert[]>([]),
     [loading, setLoading] = useState(true),
@@ -40,11 +42,13 @@ export function Organizer({
     [editing, setEditing] = useState<Team | null>(null),
     [post, setPost] = useState<Post | "new" | null>(null),
     [award, setAward] = useState(false),
+    [downloadingCert, setDownloadingCert] = useState<string | null>(null),
     [confirm, setConfirm] = useState<{
       resource: string;
       body: object;
       title: string;
     } | null>(null);
+  const deferredQuery = useDeferredValue(query);
   const load = async () => {
     const [r, c] = await Promise.all([api("teams?all=1"), api("certificates?all=1")]);
     setTeams(r.teams);
@@ -72,7 +76,9 @@ export function Organizer({
     setNote("");
     try {
       await api(path, method, body);
-      await Promise.all([load(), refresh()]);
+      const tasks: Promise<void>[] = [load()];
+      if (["posts", "results", "event"].includes(path)) tasks.push(refresh());
+      await Promise.all(tasks);
       onDone?.();
       setNote("Changes saved to the event console.");
     } catch (e) {
@@ -81,6 +87,25 @@ export function Organizer({
       setBusy(false);
     }
   };
+  const filtered = useMemo(() => {
+    const q = deferredQuery.trim().toLowerCase();
+    if (!q) return teams;
+    return teams.filter((t) =>
+      (
+        t.team_code +
+        " " +
+        t.name +
+        " " +
+        t.college +
+        " " +
+        t.email +
+        " " +
+        t.members.map((m) => `${m.name} ${m.username || ""}`).join(" ")
+      )
+        .toLowerCase()
+        .includes(q),
+    );
+  }, [teams, deferredQuery]);
   if (!user) return <AuthForm organizer />;
   if (loading) return <Load />;
   if (!allowed)
@@ -94,12 +119,25 @@ export function Organizer({
         </button>
       </div>
     );
-  const filtered = teams.filter((t) =>
-    (t.name + t.email + t.members.map((m) => m.name).join(" "))
-      .toLowerCase()
-      .includes(query.toLowerCase()),
-  );
   const problem = <ErrorLine error={error} />;
+  if (standaloneScanner) {
+    return (
+      <>
+        <div className="account-bar">
+          <span>
+            <ShieldCheck size={15} /> Gate scanner · {user.username}
+          </span>
+          <div>
+            <button onClick={() => signOut().catch(e=>setError(msg(e)))}>
+              <LogOut size={15} /> Sign out
+            </button>
+          </div>
+        </div>
+        {problem}
+        <PassScanner teams={teams} standalone />
+      </>
+    );
+  }
   return (
     <>
       <div className="account-bar">
@@ -184,13 +222,21 @@ export function Organizer({
                     aria-label={"Review " + t.name}
                     value={t.status}
                     disabled={busy}
-                    onChange={(e) =>
-                      mutate("teams", "PUT", {
+                    onChange={(e) => {
+                      const nextStatus = e.target.value;
+                      setTeams((prev) =>
+                        prev.map((x) =>
+                          x.user_id === t.user_id
+                            ? { ...x, status: nextStatus }
+                            : x,
+                        ),
+                      );
+                      void mutate("teams", "PUT", {
                         action: "review",
                         user_id: t.user_id,
-                        status: e.target.value,
-                      })
-                    }
+                        status: nextStatus,
+                      });
+                    }}
                   >
                     {[
                       "Under review",
@@ -200,6 +246,44 @@ export function Organizer({
                     ].map((s) => (
                       <option key={s}>{s}</option>
                     ))}
+                  </select>
+                </label>
+                <label className="inline-label">
+                  Edit access
+                  <select
+                    aria-label={"Edit permission " + t.name}
+                    value={
+                      t.can_edit === true
+                        ? "allow"
+                        : t.can_edit === false
+                          ? "lock"
+                          : "auto"
+                    }
+                    disabled={busy}
+                    onChange={(e) => {
+                      const val =
+                        e.target.value === "allow"
+                          ? true
+                          : e.target.value === "lock"
+                            ? false
+                            : null;
+                      setTeams((prev) =>
+                        prev.map((x) =>
+                          x.user_id === t.user_id
+                            ? { ...x, can_edit: val }
+                            : x,
+                        ),
+                      );
+                      void mutate("teams", "PUT", {
+                        action: "permission",
+                        user_id: t.user_id,
+                        can_edit: val,
+                      });
+                    }}
+                  >
+                    <option value="auto">Auto</option>
+                    <option value="allow">Allowed</option>
+                    <option value="lock">Locked</option>
                   </select>
                 </label>
                 <span className="mini">{t.members.length}/5 MEMBERS</span>
@@ -303,7 +387,26 @@ export function Organizer({
                   {c.id} · {c.revoked ? "Revoked" : c.pending ? "Assigned · awaiting profile visit" : "Ready"}
                 </p>
               </div>
-              {c.url && <a href={c.url} className="btn" download>PDF <FileBadge size={14}/></a>}
+              {c.url && (
+                <button
+                  className="btn"
+                  disabled={downloadingCert === c.id}
+                  onClick={async () => {
+                    setDownloadingCert(c.id);
+                    setError("");
+                    try {
+                      await downloadFile(c.url, c.id + ".pdf");
+                    } catch (e) {
+                      setError(msg(e));
+                    } finally {
+                      setDownloadingCert(null);
+                    }
+                  }}
+                >
+                  {downloadingCert === c.id ? "Preparing…" : "PDF"}{" "}
+                  <FileBadge size={14} />
+                </button>
+              )}
               <button
                 className="btn"
                 disabled={busy}
@@ -324,6 +427,7 @@ export function Organizer({
         <TeamForm
           data={data}
           team={editing}
+          staff
           close={() => setEditing(null)}
           saved={load}
         />

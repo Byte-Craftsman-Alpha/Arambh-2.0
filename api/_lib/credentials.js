@@ -6,6 +6,7 @@ import { PDFDocument, rgb } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
 import QRCode from "qrcode";
 import { fail, take } from "./access.js";
+import { cached, invalidate, invalidatePrefix } from "./cache.js";
 import { open, seal, sealBytes, openBytes, readTeam } from "./vault.js";
 import { DEMO_ID, DEMO_USERNAME } from "./portal-session.js";
 export const BUCKET = "aarambh-secure-files";
@@ -28,18 +29,20 @@ export async function addRef(teamId, code) {
   take(r);
 }
 export async function loadTeam(id) {
-  const r = take(
-    await db
-      .from("ar_teams")
-      .select("*,ar_tracks(title),ar_team_codes(code)")
-      .eq("user_id", id)
-      .maybeSingle(),
-  );
-  if (!r) fail(404, "Team not found.");
-  return {
-    ...readTeam(r),
-    team_code: r.ar_team_codes?.[0]?.code || fallbackCode(id),
-  };
+  return cached("team:" + id, 15000, async () => {
+    const r = take(
+      await db
+        .from("ar_teams")
+        .select("*,ar_tracks(title),ar_team_codes(code)")
+        .eq("user_id", id)
+        .maybeSingle(),
+    );
+    if (!r) fail(404, "Team not found.");
+    return {
+      ...readTeam(r),
+      team_code: r.ar_team_codes?.[0]?.code || fallbackCode(id),
+    };
+  });
 }
 export function holder(t, id) {
   const m =
@@ -124,23 +127,62 @@ export function defaults(kind) {
 }
 export function validateLayout(kind, input) {
   const d = defaults(kind),
-    out = structuredClone(d);
+    out = structuredClone(d),
+    pass = kind === "pass";
   const integer = (v, min, max, label) => {
     if (!Number.isInteger(v) || v < min || v > max)
       fail(400, `${label} must be an integer from ${min} to ${max}.`);
     return v;
   };
   if (!input?.qr || !input?.fields) fail(400, "Layout fields are missing.");
+  const width =
+    input.width !== undefined
+      ? integer(input.width, 360, 2800, "Canvas width")
+      : d.width;
+  const height =
+    input.height !== undefined
+      ? integer(input.height, 360, 2800, "Canvas height")
+      : d.height;
+  out.width = width;
+  out.height = height;
+  if (width !== d.width || height !== d.height) {
+    const maxMm = pass ? 85.6 : 297;
+    out.paper = {
+      label: pass ? "Custom pass" : "Custom certificate",
+      widthMm:
+        width >= height
+          ? maxMm
+          : Number(((maxMm * width) / height).toFixed(2)),
+      heightMm:
+        height >= width
+          ? maxMm
+          : Number(((maxMm * height) / width).toFixed(2)),
+    };
+    const sx = width / d.width,
+      sy = height / d.height,
+      s = Math.min(sx, sy);
+    const fz = Math.max(10, Math.min(40, Math.round(d.footer.size * s)));
+    const fx = Math.min(Math.max(0, Math.round(d.footer.x * sx)), width - 40);
+    const fy = Math.min(
+      Math.max(0, Math.round(d.footer.y * sy)),
+      height - fz,
+    );
+    const fw = Math.max(
+      40,
+      Math.min(width - fx, Math.round(d.footer.width * sx)),
+    );
+    out.footer = { ...d.footer, x: fx, y: fy, size: fz, width: fw };
+  }
   const size = integer(
     input.qr.size,
     120,
-    Math.min(d.width, d.height) - 20,
+    Math.min(width, height) - 20,
     "QR size",
   );
   out.qr = {
     size,
-    x: integer(input.qr.x, 0, d.width - size, "QR x"),
-    y: integer(input.qr.y, 0, d.height - size, "QR y"),
+    x: integer(input.qr.x, 0, width - size, "QR x"),
+    y: integer(input.qr.y, 0, height - size, "QR y"),
   };
   for (const k of Object.keys(d.fields)) {
     const f = input.fields[k];
@@ -150,13 +192,13 @@ export function validateLayout(kind, input) {
       !/^#[a-f0-9]{6}$/i.test(f.color)
     )
       fail(400, "Choose a supported font and a six-digit text colour.");
-    const x = integer(f.x, 0, d.width - 40, k + " x"),
+    const x = integer(f.x, 0, width - 40, k + " x"),
       sz = integer(f.size, 10, 150, k + " font size");
     out.fields[k] = {
       x,
-      y: integer(f.y, 0, d.height - sz, k + " y"),
+      y: integer(f.y, 0, height - sz, k + " y"),
       size: sz,
-      width: integer(f.width, 40, d.width - x, k + " width"),
+      width: integer(f.width, 40, width - x, k + " width"),
       font: f.font,
       color: f.color,
       ...(f.align&&['left','center','right'].includes(f.align)?{align:f.align}:{}),
@@ -166,13 +208,14 @@ export function validateLayout(kind, input) {
 }
 export async function design(kind) {
   if (!kinds.includes(kind)) fail(400, "Unknown design type.");
-  const row = take(
-    await db.from("ar_designs").select("*").eq("id", kind).maybeSingle(),
-  );
-  const base=defaults(kind);
-  if(!row)return {layout:base,asset:null,revision:'',enabled:false,awardTitle:'Certificate of participation'};
-  const saved=open(row.payload,'design/'+kind),old=saved.layout;
-  if(old.edition===3)return {...saved,layout:{...old,paper:base.paper,footer:base.footer},revision:row.revision};
+  return cached("design:" + kind, 30000, async () => {
+    const row = take(
+      await db.from("ar_designs").select("*").eq("id", kind).maybeSingle(),
+    );
+    const base=defaults(kind);
+    if(!row)return {layout:base,asset:null,revision:'',enabled:false,awardTitle:'Certificate of participation'};
+    const saved=open(row.payload,'design/'+kind),old=saved.layout;
+    if(old.edition===3)return {...saved,layout:{...old,paper:old.paper||base.paper,footer:old.footer||base.footer},revision:row.revision};
   // Move legacy defaults to the new grid. Keep deliberately edited positions proportional,
   // including the entire arrangement when the administrator supplied custom artwork.
   const oldFields=kind==='pass'?{name:[54,300,65,790],team:[56,422,35,800],teamId:[57,485,23,790],username:[57,551,23,790],award:[55,213,22,770]}:{name:[95,391,73,1320],team:[98,511,40,1300],teamId:[100,653,23,1080],username:[100,716,23,1080],award:[96,211,63,1385]};
@@ -193,6 +236,7 @@ export async function design(kind) {
     const size=Math.max(120,Math.min(base.height-20,Math.round(old.qr.size*s)));base.qr={size,x:Math.min(base.width-size,Math.round(old.qr.x*sx)),y:Math.min(base.height-size,Math.round(old.qr.y*sy))};
   }
   return {...saved,layout:base,revision:row.revision};
+  });
 }
 export function viewDesign(kind, d) {
   return {
@@ -210,15 +254,29 @@ const assetRoot = () =>
   typeof __dirname === "string"
     ? join(__dirname, "render-assets")
     : join(process.cwd(), "public");
+const staticFiles = new Map();
+function readStatic(filePath) {
+  let p = staticFiles.get(filePath);
+  if (!p) {
+    p = readFile(filePath).catch((err) => {
+      staticFiles.delete(filePath);
+      throw err;
+    });
+    staticFiles.set(filePath, p);
+  }
+  return p;
+}
 async function art(kind, d) {
   if (d.asset) {
-    const blob = take(await db.storage.from(BUCKET).download(d.asset));
-    return openBytes(
-      Buffer.from(await blob.arrayBuffer()),
-      "design-image/" + d.asset,
-    );
+    return cached("asset:" + d.asset, 120000, async () => {
+      const blob = take(await db.storage.from(BUCKET).download(d.asset));
+      return openBytes(
+        Buffer.from(await blob.arrayBuffer()),
+        "design-image/" + d.asset,
+      );
+    });
   }
-  return readFile(join(assetRoot(), "art", kind + "-template.jpg"));
+  return readStatic(join(assetRoot(), "art", kind + "-template.jpg"));
 }
 export const backgroundBytes = art;
 export async function saveDesign(kind, b) {
@@ -234,10 +292,10 @@ export async function saveDesign(kind, b) {
   let path;
   if (b.image) {
     const bytes = Buffer.from(b.image, "base64");
-    if (bytes.length > 1200000 || bytes[0] !== 255 || bytes[1] !== 216)
+    if (bytes.length > 1600000 || bytes[0] !== 255 || bytes[1] !== 216)
       fail(
         400,
-        "Use a JPG/PNG background resized to the template (max 1.2 MB).",
+        "Use a JPG/PNG background resized to the template (max 1.6 MB).",
       );
     try {
       const p = await PDFDocument.create();
@@ -275,6 +333,8 @@ export async function saveDesign(kind, b) {
   }
   if (cur.asset && cur.asset !== asset)
     await db.storage.from(BUCKET).remove([cur.asset]);
+  invalidate("design:" + kind);
+  invalidatePrefix("scanner:");
   return viewDesign(kind, { layout, asset, revision,enabled,awardTitle });
 }
 export const printValues = (person, title) => ({
@@ -293,22 +353,39 @@ export async function printPDF(kind,person, title, url, code, snapshot) {
   pdf.setTitle(title);
   pdf.setCreator("Aarambh credential desk");
   const page = pdf.addPage([l.width, l.height]);
-  page.drawImage(await pdf.embedJpg(await art(kind, d)), {
-    x: 0,
-    y: 0,
-    width: l.width,
-    height: l.height,
-  });
+  const fontKeys = [...new Set([...Object.values(l.fields).map((f) => f.font), "Plex"])];
+  const [bgBytes, qr, ...fontBuffers] = await Promise.all([
+    art(kind, d),
+    QRCode.toBuffer(url, {
+      type: "png",
+      margin: 4,
+      errorCorrectionLevel: "M",
+      width: 700,
+      color: { dark: "#102016", light: "#ffffff" },
+    }),
+    ...fontKeys.map((fk) => readStatic(join(assetRoot(), "fonts", fontFiles[fk]))),
+  ]);
+  const embeddedFonts = {};
+  await Promise.all([
+    pdf.embedJpg(bgBytes).then((img) => {
+      page.drawImage(img, {
+        x: 0,
+        y: 0,
+        width: l.width,
+        height: l.height,
+      });
+    }),
+    ...fontKeys.map((fk, idx) =>
+      pdf.embedFont(fontBuffers[idx], { subset: true }).then((ef) => {
+        embeddedFonts[fk] = ef;
+      }),
+    ),
+  ]);
   const values = printValues(person, title),
-    fonts = {};
+    fonts = embeddedFonts;
   if(kind==='certificate'&&!(snapshot?d.layout.custom:d.asset)&&d.layout.edition===3)values.award=title.replace(/^certificate\s+/i,'');
   for (const [k, f] of Object.entries(l.fields)) {
-    const font =
-      fonts[f.font] ||
-      (fonts[f.font] = await pdf.embedFont(
-        await readFile(join(assetRoot(), "fonts", fontFiles[f.font])),
-        { subset: true },
-      ));
+    const font = fonts[f.font];
     const str = values[k].replace(/[\x00-\x1f]/g, " ");
     const size = Math.min(
       f.size,
@@ -326,25 +403,13 @@ export async function printPDF(kind,person, title, url, code, snapshot) {
       color: rgb(...c),
     });
   }
-  const qr = await QRCode.toBuffer(url, {
-    type: "png",
-    margin: 4,
-    errorCorrectionLevel: "M",
-    width: 700,
-    color: { dark: "#102016", light: "#ffffff" },
-  });
   page.drawImage(await pdf.embedPng(qr), {
     x: l.qr.x,
     y: l.height - l.qr.y - l.qr.size,
     width: l.qr.size,
     height: l.qr.size,
   });
-  const foot =
-    fonts.Plex ||
-    (await pdf.embedFont(
-      await readFile(join(assetRoot(), "fonts", "mono.ttf")),
-      { subset: true },
-    ));
+  const foot = fonts.Plex;
   const footer=(person.demo?(kind==='pass'?'DEMO / NOT FOR ADMISSION   ·   ':'SAMPLE ONLY / NOT AN AWARD   ·   '):'')+code;
   const f=l.footer,fs=Math.min(f.size,f.width/Math.max(.1,foot.widthOfTextAtSize(footer,1)));
   const ink=f.color.slice(1).match(/../g).map(v=>parseInt(v,16)/255);

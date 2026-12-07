@@ -96,11 +96,13 @@ export function TeamForm({
   team,
   close,
   saved,
+  staff = false,
 }: {
   data: Hub;
   team: Team;
   close: () => void;
   saved: () => Promise<void>;
+  staff?: boolean;
 }) {
   const [step, setStep] = useState(0),
     [busy, setBusy] = useState(false),
@@ -120,6 +122,8 @@ export function TeamForm({
       Array.from({ length: 5 }, () => ({ name: "", year: "1" })),
     deck: team?.deck || "",
     video: team?.video || "",
+    status: team?.status || "Under review",
+    can_edit: team?.can_edit ?? null,
   });
   const fld = (
     key: "name" | "college" | "project" | "deck" | "video",
@@ -277,6 +281,55 @@ export function TeamForm({
                 placeholder="https://…"
               />
             </label>
+            {staff && (
+              <div className="admin-field-pair">
+                <label>
+                  Status
+                  <select
+                    value={form.status}
+                    onChange={(e) =>
+                      setForm({ ...form, status: e.target.value })
+                    }
+                  >
+                    {[
+                      "Under review",
+                      "Shortlisted",
+                      "Not shortlisted",
+                      "Completed",
+                    ].map((s) => (
+                      <option key={s}>{s}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Permission to edit
+                  <select
+                    value={
+                      form.can_edit === true
+                        ? "allow"
+                        : form.can_edit === false
+                          ? "lock"
+                          : "auto"
+                    }
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        can_edit:
+                          e.target.value === "allow"
+                            ? true
+                            : e.target.value === "lock"
+                              ? false
+                              : null,
+                      })
+                    }
+                  >
+                    <option value="auto">Auto (follow deadline)</option>
+                    <option value="allow">Allowed</option>
+                    <option value="lock">Locked</option>
+                  </select>
+                </label>
+              </div>
+            )}
             <label className="checkbox">
               <input type="checkbox" required />I have permission to update this team’s details.
             </label>
@@ -389,9 +442,14 @@ export function Portal({ data, user }: { data: Hub; user: PortalUser | null }) {
                   ))}
                 </div>
                 <div className="actions">
-                  {!user.demo&&!user.individual&&<button className="btn primary" onClick={() => setEdit(true)}>
-                    Edit dossier
-                  </button>}
+                  {!user.demo && !user.individual && t.can_edit !== false && (
+                    <button className="btn primary" onClick={() => setEdit(true)}>
+                      Edit dossier
+                    </button>
+                  )}
+                  {!user.demo && !user.individual && t.can_edit === false && (
+                    <span className="badge">Editing locked by organizer</span>
+                  )}
                   {t.deck&&<External href={t.deck}>Presentation</External>}
                   {t.video && <External href={t.video}>Concept video</External>}
                   {!user.demo&&!user.individual&&<button

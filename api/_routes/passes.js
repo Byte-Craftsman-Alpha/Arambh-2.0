@@ -1,6 +1,7 @@
 import db from "../_lib/db-client.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { auth, cors, take, fail, done } from "../_lib/access.js";
+import { invalidate, invalidatePrefix } from "../_lib/cache.js";
 import { open, seal } from "../_lib/vault.js";
 import { holder, loadTeam, design, viewDesign, printPDF } from "../_lib/credentials.js";
 const prefix = "AR2P:";
@@ -17,18 +18,23 @@ export default async function handler(req, res) {
   if (cors(req, res)) return;
   try {
     const a = await auth(req, req.method !== "GET");
-    const published=viewDesign('pass',await design('pass'));
-    if(!published.enabled){if(req.method==='GET'&&!req.query.format)return res.json({enabled:false});fail(403,'Participant passes are not enabled.');}
     if (req.method === "GET") {
-      const team = await loadTeam(a.teamId),
-        person = holder(team, a.user.id);
-      let p = take(
-        await db
+      const [designRecord, team, existingPass] = await Promise.all([
+        design("pass"),
+        loadTeam(a.teamId),
+        db
           .from("ar_passes")
           .select("*")
           .eq("owner", a.user.id)
           .maybeSingle(),
-      );
+      ]);
+      const published = viewDesign("pass", designRecord);
+      if (!published.enabled) {
+        if (!req.query.format) return res.json({ enabled: false });
+        fail(403, "Participant passes are not enabled.");
+      }
+      const person = holder(team, a.user.id);
+      let p = take(existingPass);
       if (!p) {
         const data = make(),
           r = await db
@@ -49,6 +55,7 @@ export default async function handler(req, res) {
               .single(),
           );
         else p = take(r);
+        invalidatePrefix("scanner:");
       }
       if (p.team_id !== a.teamId)
         fail(403, "Pass assignment changed. Contact the event desk.");
@@ -74,6 +81,8 @@ export default async function handler(req, res) {
       });
     }
     if (req.method !== "POST") fail(405, "Method not allowed.");
+    const published = viewDesign("pass", await design("pass"));
+    if (!published.enabled) fail(403, "Participant passes are not enabled.");
     const b = req.body || {};
     if (b.action === "reissue") {
       const t = await loadTeam(b.team_id);
@@ -90,6 +99,7 @@ export default async function handler(req, res) {
           .select("owner")
           .single(),
       );
+      invalidatePrefix("scanner:");
       return res.json({ ok: true, serial: v.serial });
     }
     if (!["scan", "checkin", "revoke"].includes(b.action))
@@ -137,6 +147,7 @@ export default async function handler(req, res) {
           .maybeSingle(),
       );
       if (!changed) fail(409, "Pass changed; scan it again.");
+      invalidatePrefix("scanner:");
     }
     return res.json({
       person,

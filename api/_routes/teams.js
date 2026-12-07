@@ -1,5 +1,6 @@
 import db from "../_lib/db-client.js";
 import { cors, auth, take, fail, done, text, link } from "../_lib/access.js";
+import { invalidate, invalidatePrefix } from "../_lib/cache.js";
 import { storeTeam, readTeam, open } from "../_lib/vault.js";
 import { DEMO_ID } from '../_lib/portal-session.js';
 import {fallbackCode} from '../_lib/credentials.js';
@@ -35,7 +36,27 @@ export default async function handler(req, res) {
       const files=certs.map(c=>open(c.path,'certificate/'+c.id+'/file'));
       for(const bucket of ['aarambh-certificates','aarambh-secure-files']){const paths=files.filter(f=>f.path&&(f.secure?'aarambh-secure-files':'aarambh-certificates')===bucket).map(f=>f.path);if(paths.length)take(await db.storage.from(bucket).remove(paths));}
       take(await db.from("ar_teams").delete().eq("user_id", target));
+      invalidate("team:" + target);
+      invalidatePrefix("scanner:");
       return res.json({ ok: true });
+    }
+    if (req.method === "PUT" && b.action === "permission") {
+      if (!a.staff) fail(403, "Organizer clearance required.");
+      const canEdit =
+        b.can_edit === true || b.can_edit === false ? b.can_edit : null;
+      const saved = readTeam(
+        take(
+          await db
+            .from("ar_teams")
+            .update({ can_edit: canEdit })
+            .eq("user_id", target)
+            .select()
+            .single(),
+        ),
+      );
+      invalidate("team:" + target);
+      invalidatePrefix("scanner:");
+      return res.json(saved);
     }
     if (req.method === "PUT" && b.action === "review") {
       if (!a.staff) fail(403, "Organizer clearance required.");
@@ -52,24 +73,35 @@ export default async function handler(req, res) {
         ].includes(b.status)
       )
         fail(400, "Select a valid review status.");
-      return res.json(
-        readTeam(
-          take(
-            await db
-              .from("ar_teams")
-              .update(storeTeam({ status: b.status }, target))
-              .eq("user_id", target)
-              .select()
-              .single(),
-          ),
+      const saved = readTeam(
+        take(
+          await db
+            .from("ar_teams")
+            .update(storeTeam({ status: b.status }, target))
+            .eq("user_id", target)
+            .select()
+            .single(),
         ),
       );
+      invalidate("team:" + target);
+      invalidatePrefix("scanner:");
+      return res.json(saved);
     }
     if (req.method!=="PUT") return res.status(405).end();
-    const event = take(
-      await db.from("ar_event").select("info").eq("id", 1).single(),
-    );
-    if (!a.staff && Date.now() > Date.parse(event.info.deadline))
+    const [event, original] = await Promise.all([
+      db.from("ar_event").select("info").eq("id", 1).single().then(take),
+      db.from("ar_teams").select("user_id,members,can_edit").eq("user_id", target).single().then(take),
+    ]);
+    if (!a.staff && original.can_edit === false)
+      fail(
+        403,
+        "Editing is currently locked for your team. Contact the organizer.",
+      );
+    if (
+      !a.staff &&
+      original.can_edit !== true &&
+      Date.now() > Date.parse(event.info.deadline)
+    )
       fail(
         400,
         "Registration has closed. Contact the organizer for roster changes.",
@@ -101,10 +133,13 @@ export default async function handler(req, res) {
       )
     )
       fail(400, "Select an official track.");
-    const original=take(await db.from('ar_teams').select('user_id,members').eq('user_id',target).single());
     const previous=readTeam(original).members;
     if(previous.length!==b.members.length)fail(409,'Use the participant directory to add or remove members.');
     if(new Set(b.members.map(m=>text(m.name,100).toLowerCase())).size!==b.members.length)fail(400,'Use a distinct full name for each participant.');
+    const canEdit =
+      a.staff && (b.can_edit === true || b.can_edit === false || b.can_edit === null)
+        ? b.can_edit
+        : undefined;
     const row = {
       name: text(b.name, 80),
       college: text(b.college),
@@ -117,21 +152,23 @@ export default async function handler(req, res) {
       })),
       deck: link(b.deck),
       video: link(b.video),
-      status: "Under review",
+      status: a.staff && b.status && ["Under review","Shortlisted","Not shortlisted","Completed"].includes(b.status) ? b.status : "Under review",
+      ...(canEdit !== undefined ? { can_edit: canEdit } : {}),
     };
-    return res.json(
-      readTeam(
-        take(
-          await db
-            .from("ar_teams")
-            .update(storeTeam(row, target))
-            .eq("user_id", target)
-            .eq('members',JSON.stringify(original.members))
-            .select()
-            .single(),
-        ),
+    const saved = readTeam(
+      take(
+        await db
+          .from("ar_teams")
+          .update(storeTeam(row, target))
+          .eq("user_id", target)
+          .eq('members',JSON.stringify(original.members))
+          .select()
+          .single(),
       ),
     );
+    invalidate("team:" + target);
+    invalidatePrefix("scanner:");
+    return res.json(saved);
   } catch (e) {
     done(res, e);
   }
