@@ -149,6 +149,9 @@ export type Team = {
   video: string;
   status: string;
   can_edit?: boolean | null;
+  can_modify?: boolean;
+  is_leader?: boolean;
+  team_logo?: string;
   members: { name: string; year: string; id?:string;username?:string }[];
 };
 export type Cert = {

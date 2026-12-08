@@ -8,6 +8,7 @@ import {
   design,
   holder,
   backgroundBytes,
+  teamLogoBytes,
   printPDF,
   fallbackCode,
 } from "./credentials.js";
@@ -235,6 +236,10 @@ export async function prepareAssigned(row, helpers) {
   const r = helpers.record(row);
   if (!r.assigned || !r.edition || !r.person)
     fail(422, "Incomplete assignment. Please contact the event desk.");
+  const logoData =
+    r.edition.layout?.logo?.visible === true && r.person.workspace
+      ? await teamLogoBytes(r.person.workspace).catch(() => null)
+      : null;
   const bytes = await printPDF(
     "certificate",
     r.person,
@@ -243,12 +248,27 @@ export async function prepareAssigned(row, helpers) {
     r.code,
     r.edition,
     { issued: row.created_at },
+    null,
+    logoData,
   );
   if (bytes.length > 2500000)
     fail(
       413,
       "The certificate exceeds the file limit. Contact the event desk.",
     );
+  let teamLogoAsset = null;
+  if (logoData?.bytes) {
+    const logoPath = "editions/logo-" + hash(logoData.bytes) + ".bin";
+    take(
+      await db.storage
+        .from(BUCKET)
+        .upload(logoPath, sealBytes(logoData.bytes, "design-image/" + logoPath), {
+          contentType: "application/octet-stream",
+          upsert: true,
+        }),
+    );
+    teamLogoAsset = { asset: logoPath, mime: logoData.mime };
+  }
   const path = "certificates/" + randomUUID() + ".bin";
   take(
     await db.storage
@@ -270,6 +290,7 @@ export async function prepareAssigned(row, helpers) {
       demoGenerated: r.demoGenerated,
       person: r.person,
       edition: r.edition,
+      ...(teamLogoAsset ? { teamLogoAsset } : {}),
     };
     const next = {
       ...row,

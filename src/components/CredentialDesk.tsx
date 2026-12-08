@@ -51,6 +51,7 @@ export function Artwork({
   foot,
   dates,
   event,
+  previewLogoPlaceholder = false,
   onReady,
 }: {
   layout: Layout;
@@ -60,6 +61,7 @@ export function Artwork({
   foot: string;
   dates?: { issued?: string; expires?: string };
   event?: EventMeta;
+  previewLogoPlaceholder?: boolean;
   onReady?: (c: HTMLCanvasElement) => void;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -68,7 +70,9 @@ export function Artwork({
     let live = true;
     setErr("");
     const temp = document.createElement("canvas");
-    paint(temp, layout, person, title, token, foot, dates, event)
+    paint(temp, layout, person, title, token, foot, dates, event, {
+      previewLogoPlaceholder,
+    })
       .then(() => {
         if (!live || !ref.current) return;
         const c = ref.current;
@@ -83,7 +87,7 @@ export function Artwork({
     return () => {
       live = false;
     };
-  }, [layout, person, title, token, foot, dates?.issued, dates?.expires, event?.title, event?.day, event?.venue, event?.organizer, event?.tagline]);
+  }, [layout, person, title, token, foot, dates?.issued, dates?.expires, event?.title, event?.day, event?.venue, event?.organizer, event?.tagline, previewLogoPlaceholder]);
   return (
     <>
       <canvas
@@ -99,7 +103,7 @@ export function Artwork({
   );
 }
 
-export function ParticipantPass() {
+export function ParticipantPass({ logoKey = "" }: { logoKey?: string }) {
   const [pass, setPass] = useState<Pass | null>(null),
     [err, setErr] = useState(""),
     [ready, setReady] = useState(false),
@@ -120,7 +124,7 @@ export function ParticipantPass() {
   };
   useEffect(() => {
     void load();
-  }, []);
+  }, [logoKey]);
   return (
     <section className="gate-profile">
       <div className="gate-heading">
@@ -1240,6 +1244,7 @@ export function DesignStudio({ onAssign }: { onAssign: () => void }) {
   const customFields = draft.customFields || [];
   const elements: { key: SelectableLayer; label: string }[] = [
     { key: "qr", label: "QR code" },
+    { key: "logo", label: "Team logo" },
     { key: "name", label: "Participant name" },
     { key: "team", label: "Team name" },
     { key: "teamId", label: "Team ID" },
@@ -1276,9 +1281,16 @@ export function DesignStudio({ onAssign }: { onAssign: () => void }) {
     setErr("");
     setNote("");
   };
+  const defaultLogoBox = () =>
+    draft.logo || {
+      x: kind === "pass" ? 820 : 1454,
+      y: kind === "pass" ? 54 : 120,
+      size: kind === "pass" ? 136 : 180,
+      visible: false,
+    };
   const customSelected = customFields.find((c) => c.id === layer) || null;
   const getTextField = (l: SelectableLayer): Field | null => {
-    if (l === "qr") return null;
+    if (l === "qr" || l === "logo") return null;
     if (l === "footer") return draft.footer;
     if ((BUILTIN_KEYS as string[]).includes(l)) return draft.fields[l as LayerKey];
     return customFields.find((c) => c.id === l) || null;
@@ -1306,29 +1318,49 @@ export function DesignStudio({ onAssign }: { onAssign: () => void }) {
     }
   };
   const f = getTextField(layer);
+  const logoBox = defaultLogoBox();
   const numeric = (k: "x" | "y" | "size" | "width", label: string) => (
     <label>
       {label}
       <input
         type="number"
-        min={k === "size" ? (layer === "qr" ? 120 : 8) : k === "width" ? 40 : 0}
+        min={
+          k === "size"
+            ? layer === "qr"
+              ? 120
+              : layer === "logo"
+                ? 40
+                : 8
+            : k === "width"
+              ? 40
+              : 0
+        }
         max={
           k === "x" || k === "width"
             ? draft.width
             : k === "y"
               ? draft.height
-              : layer === "qr"
+              : layer === "qr" || layer === "logo"
                 ? Math.min(draft.width, draft.height)
                 : 220
         }
         step={1}
-        value={layer === "qr" ? draft.qr[k as "x" | "y" | "size"] : f![k]}
+        value={
+          layer === "qr"
+            ? draft.qr[k as "x" | "y" | "size"]
+            : layer === "logo"
+              ? logoBox[k as "x" | "y" | "size"]
+              : f![k]
+        }
         onChange={(e) => {
           const raw = Number(e.target.value);
           if (!Number.isFinite(raw)) return;
           const value = Math.round(raw);
           if (layer === "qr") {
             setDraft({ ...draft, qr: { ...draft.qr, [k]: value } });
+            setNote("");
+          } else if (layer === "logo") {
+            setDraft({ ...draft, logo: { ...logoBox, [k]: value } });
             setNote("");
           } else {
             updateTextField(layer, { [k]: value });
@@ -1345,6 +1377,15 @@ export function DesignStudio({ onAssign }: { onAssign: () => void }) {
         w: draft.qr.size,
         h: draft.qr.size,
         visible: draft.qr.visible !== false,
+      };
+    }
+    if (l === "logo") {
+      return {
+        x: logoBox.x,
+        y: logoBox.y,
+        w: logoBox.size,
+        h: logoBox.size,
+        visible: logoBox.visible === true,
       };
     }
     const fld = getTextField(l);
@@ -1385,6 +1426,10 @@ export function DesignStudio({ onAssign }: { onAssign: () => void }) {
       const nx = Math.max(0, Math.min(draft.width - draft.qr.size, drag.origX + dx));
       const ny = Math.max(0, Math.min(draft.height - draft.qr.size, drag.origY + dy));
       setDraft({ ...draft, qr: { ...draft.qr, x: nx, y: ny } });
+    } else if (drag.layer === "logo") {
+      const nx = Math.max(0, Math.min(draft.width - logoBox.size, drag.origX + dx));
+      const ny = Math.max(0, Math.min(draft.height - logoBox.size, drag.origY + dy));
+      setDraft({ ...draft, logo: { ...logoBox, x: nx, y: ny } });
     } else {
       const fld = getTextField(drag.layer);
       if (!fld) return;
@@ -1498,6 +1543,7 @@ export function DesignStudio({ onAssign }: { onAssign: () => void }) {
               foot={proofFoot}
               dates={sampleDates}
               event={data.event}
+              previewLogoPlaceholder
             />
             {guides &&
               elements.map(({ key, label }) => {
@@ -1702,13 +1748,20 @@ export function DesignStudio({ onAssign }: { onAssign: () => void }) {
               checked={
                 layer === "qr"
                   ? draft.qr.visible !== false
-                  : f?.visible !== false
+                  : layer === "logo"
+                    ? logoBox.visible === true
+                    : f?.visible !== false
               }
               onChange={(e) => {
                 if (layer === "qr") {
                   setDraft({
                     ...draft,
                     qr: { ...draft.qr, visible: e.target.checked },
+                  });
+                } else if (layer === "logo") {
+                  setDraft({
+                    ...draft,
+                    logo: { ...logoBox, visible: e.target.checked },
                   });
                 } else {
                   updateTextField(layer, { visible: e.target.checked });
@@ -1717,6 +1770,11 @@ export function DesignStudio({ onAssign }: { onAssign: () => void }) {
             />
             Show on {kind === "pass" ? "pass" : "certificate"}
           </label>
+          {layer === "logo" && (
+            <p className="small">
+              Optional: renders each team&apos;s uploaded logo (skipped quietly when a team has no logo).
+            </p>
+          )}
 
           {kind === "pass" && layer === "award" && (
             <label>
@@ -1848,7 +1906,11 @@ export function DesignStudio({ onAssign }: { onAssign: () => void }) {
             {numeric("y", "Y (px)")}
             {numeric(
               "size",
-              layer === "qr" ? "QR size (px)" : "Font size (px)",
+              layer === "qr"
+                ? "QR size (px)"
+                : layer === "logo"
+                  ? "Logo size (px)"
+                  : "Font size (px)",
             )}
           </div>
           {f && (

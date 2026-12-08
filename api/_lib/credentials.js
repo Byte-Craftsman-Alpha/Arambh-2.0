@@ -30,17 +30,20 @@ export async function addRef(teamId, code) {
 }
 export async function loadTeam(id) {
   return cached("team:" + id, 15000, async () => {
-    const r = take(
-      await db
+    const [res, logo] = await Promise.all([
+      db
         .from("ar_teams")
         .select("*,ar_tracks(title),ar_team_codes(code)")
         .eq("user_id", id)
         .maybeSingle(),
-    );
+      teamLogoMeta(id),
+    ]);
+    const r = take(res);
     if (!r) fail(404, "Team not found.");
     return {
       ...readTeam(r),
       team_code: r.ar_team_codes?.[0]?.code || fallbackCode(id),
+      team_logo: logo ? teamLogoUrl(id, logo.revision) : "",
     };
   });
 }
@@ -63,6 +66,7 @@ export function holder(t, id) {
     institution: t.college,
     track: t.ar_tracks?.title || "",
     status: t.status || "",
+    teamLogo: t.team_logo || "",
     demo: Boolean(DEMO_ID && id === DEMO_ID),
   };
 }
@@ -144,6 +148,9 @@ export function defaults(kind) {
       size,
       visible: true,
     },
+    logo: pass
+      ? { x: 820, y: 54, size: 136, visible: false }
+      : { x: 1454, y: 120, size: 180, visible: false },
     fields: pass
       ? {
           name: layer(65, 326, 60, "#1c1113", "Serif", 565, { align: "left" }),
@@ -270,6 +277,34 @@ export function validateLayout(kind, input) {
     size,
     visible: input.qr.visible !== false,
   };
+  if (input.logo !== undefined) {
+    const logoSize = integer(
+      input.logo.size,
+      40,
+      Math.min(width, height) - 20,
+      "Team logo size",
+    );
+    out.logo = {
+      x: integer(input.logo.x, 0, width - logoSize, "Team logo x"),
+      y: integer(input.logo.y, 0, height - logoSize, "Team logo y"),
+      size: logoSize,
+      visible: input.logo.visible === true,
+    };
+  } else if (width !== d.width || height !== d.height) {
+    const sx = width / d.width,
+      sy = height / d.height,
+      s = Math.min(sx, sy);
+    const logoSize = Math.max(
+      40,
+      Math.min(Math.min(width, height) - 20, Math.round(d.logo.size * s)),
+    );
+    out.logo = {
+      x: Math.max(0, Math.min(width - logoSize, Math.round(d.logo.x * sx))),
+      y: Math.max(0, Math.min(height - logoSize, Math.round(d.logo.y * sy))),
+      size: logoSize,
+      visible: false,
+    };
+  }
   if (input.footer) {
     out.footer = validateFieldLayer(input.footer, width, height, "footer");
   } else if (width !== d.width || height !== d.height) {
@@ -306,6 +341,7 @@ function normalizeLayout(kind, layout) {
     paper: layout?.paper || base.paper,
     footer: { ...base.footer, ...(layout?.footer || {}) },
     qr: { ...base.qr, ...(layout?.qr || {}) },
+    logo: { ...base.logo, ...(layout?.logo || {}) },
     fields,
     customFields: Array.isArray(layout?.customFields) ? layout.customFields : [],
   };
@@ -409,6 +445,114 @@ async function art(kind, d) {
   return readStatic(join(assetRoot(), "art", kind + "-template.jpg"));
 }
 export const backgroundBytes = art;
+export const teamLogoKey = (teamId) => "team-logo:" + teamId;
+export const teamLogoUrl = (teamId, revision) =>
+  "/api/teams?logo=1&team_id=" +
+  encodeURIComponent(teamId) +
+  "&v=" +
+  encodeURIComponent(revision);
+export async function teamLogoMeta(teamId) {
+  if (!teamId) return null;
+  return cached("team-logo:" + teamId, 30000, async () => {
+    const row = take(
+      await db
+        .from("ar_designs")
+        .select("*")
+        .eq("id", teamLogoKey(teamId))
+        .maybeSingle(),
+    );
+    if (!row) return null;
+    try {
+      const saved = open(row.payload, "team-logo/" + teamId);
+      if (!saved?.asset || !saved?.mime) return null;
+      return { ...saved, revision: row.revision };
+    } catch {
+      return null;
+    }
+  });
+}
+export async function teamLogoBytes(teamId) {
+  const meta = await teamLogoMeta(teamId);
+  if (!meta?.asset) return null;
+  const bytes = await cached("asset:" + meta.asset, 120000, async () => {
+    const blob = take(await db.storage.from(BUCKET).download(meta.asset));
+    return openBytes(
+      Buffer.from(await blob.arrayBuffer()),
+      "team-logo-image/" + meta.asset,
+    );
+  });
+  return { bytes, mime: meta.mime, asset: meta.asset, revision: meta.revision };
+}
+export async function saveTeamLogo(teamId, b) {
+  const cur = await teamLogoMeta(teamId);
+  if (b?.remove === true) {
+    take(await db.from("ar_designs").delete().eq("id", teamLogoKey(teamId)));
+    if (cur?.asset) {
+      await db.storage.from(BUCKET).remove([cur.asset]);
+    }
+    invalidate("team-logo:" + teamId);
+    invalidate("team:" + teamId);
+    invalidatePrefix("scanner:");
+    return { logo: "" };
+  }
+  if (!b?.image || typeof b.image !== "string")
+    fail(400, "Choose a PNG or JPEG team logo to upload.");
+  const bytes = Buffer.from(b.image, "base64");
+  if (bytes.length < 32 || bytes.length > 800000)
+    fail(400, "Use a PNG or JPEG team logo under 800 KB.");
+  const isPng =
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47;
+  const isJpg = bytes[0] === 0xff && bytes[1] === 0xd8;
+  if (!isPng && !isJpg)
+    fail(400, "Team logo must be a valid PNG or JPEG image.");
+  const mime = isPng ? "image/png" : "image/jpeg";
+  try {
+    const p = await PDFDocument.create();
+    const im = isPng ? await p.embedPng(bytes) : await p.embedJpg(bytes);
+    if (im.width < 16 || im.height < 16 || im.width > 1024 || im.height > 1024)
+      throw Error();
+  } catch {
+    fail(400, "The uploaded team logo image could not be verified.");
+  }
+  const path = "team-logos/" + teamId + "/" + randomUUID() + ".bin";
+  take(
+    await db.storage
+      .from(BUCKET)
+      .upload(path, sealBytes(bytes, "team-logo-image/" + path), {
+        contentType: "application/octet-stream",
+      }),
+  );
+  const revision = randomUUID();
+  const payload = seal({ asset: path, mime, revision }, "team-logo/" + teamId);
+  const saved = await db
+    .from("ar_designs")
+    .upsert({ id: teamLogoKey(teamId), revision, payload }, { onConflict: "id" })
+    .select("id")
+    .maybeSingle();
+  if (saved.error || !saved.data) {
+    await db.storage.from(BUCKET).remove([path]);
+    if (saved.error) throw saved.error;
+    fail(409, "Could not save team logo; please retry.");
+  }
+  if (cur?.asset && cur.asset !== path) {
+    await db.storage.from(BUCKET).remove([cur.asset]);
+  }
+  invalidate("team-logo:" + teamId);
+  invalidate("team:" + teamId);
+  invalidatePrefix("scanner:");
+  return { logo: teamLogoUrl(teamId, revision), revision };
+}
+export async function deleteTeamLogo(teamId) {
+  const cur = await teamLogoMeta(teamId);
+  await db.from("ar_designs").delete().eq("id", teamLogoKey(teamId));
+  if (cur?.asset) {
+    await db.storage.from(BUCKET).remove([cur.asset]);
+  }
+  invalidate("team-logo:" + teamId);
+}
 export async function saveDesign(kind, b) {
   const cur = await design(kind);
   if (cur.revision !== (b.revision || ""))
@@ -505,7 +649,7 @@ export const printValues = (person, title, layout = null) => {
   };
 };
 export const certificatePDF=(person,title,url,code)=>printPDF('certificate',person,title,url,code);
-export async function printPDF(kind, person, title, url, code, snapshot, dates = null, ev = null) {
+export async function printPDF(kind, person, title, url, code, snapshot, dates = null, ev = null, logoData = null) {
   const d = snapshot || await design(kind),
     l = normalizeLayout(kind, d.layout),
     needEvent = (l.customFields || []).some((cf) => cf.visible !== false && cf.mode === "dynamic" && cf.source?.startsWith("event."));
@@ -517,7 +661,8 @@ export async function printPDF(kind, person, title, url, code, snapshot, dates =
   const page = pdf.addPage([l.width, l.height]);
   const customFonts = (l.customFields || []).map((cf) => cf.font);
   const fontKeys = [...new Set([...Object.values(l.fields).map((f) => f.font), ...customFonts, l.footer?.font || "Plex", "Plex"])];
-  const [bgBytes, qr, ...fontBuffers] = await Promise.all([
+  const wantLogo = l.logo?.visible === true && (logoData || person.workspace);
+  const [bgBytes, qr, resolvedLogo, ...fontBuffers] = await Promise.all([
     art(kind, d),
     l.qr.visible !== false
       ? QRCode.toBuffer(url, {
@@ -527,6 +672,9 @@ export async function printPDF(kind, person, title, url, code, snapshot, dates =
           width: 700,
           color: { dark: "#102016", light: "#ffffff" },
         })
+      : Promise.resolve(null),
+    wantLogo
+      ? (logoData ? Promise.resolve(logoData) : teamLogoBytes(person.workspace).catch(() => null))
       : Promise.resolve(null),
     ...fontKeys.map((fk) => readStatic(join(assetRoot(), "fonts", fontFiles[fk]))),
   ]);
@@ -579,6 +727,21 @@ export async function printPDF(kind, person, title, url, code, snapshot, dates =
       width: l.qr.size,
       height: l.qr.size,
     });
+  }
+  if (resolvedLogo?.bytes && l.logo?.visible === true) {
+    const logoImg =
+      resolvedLogo.mime === "image/png"
+        ? await pdf.embedPng(resolvedLogo.bytes)
+        : await pdf.embedJpg(resolvedLogo.bytes);
+    const scale = Math.min(
+      l.logo.size / logoImg.width,
+      l.logo.size / logoImg.height,
+    );
+    const dw = logoImg.width * scale;
+    const dh = logoImg.height * scale;
+    const dx = l.logo.x + (l.logo.size - dw) / 2;
+    const dy = l.height - l.logo.y - l.logo.size + (l.logo.size - dh) / 2;
+    page.drawImage(logoImg, { x: dx, y: dy, width: dw, height: dh });
   }
   const footPrefix = l.footer?.prefix || "";
   const footerText = (person.demo ? (kind === 'pass' ? 'DEMO / NOT FOR ADMISSION   ·   ' : 'SAMPLE ONLY / NOT AN AWARD   ·   ') : '') + footPrefix + code;

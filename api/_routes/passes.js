@@ -5,60 +5,82 @@ import { invalidatePrefix } from "../_lib/cache.js";
 import { open, seal } from "../_lib/vault.js";
 import { holder, loadTeam, design, viewDesign, printPDF, createPassRecord, eventMeta } from "../_lib/credentials.js";
 import { broadcastScreenEvent } from "../_lib/screen-broadcast.js";
+import { DEMO_ID } from "../_lib/portal-session.js";
 const prefix = "AR2P:";
 const read = (p) => open(p.payload, "pass/" + p.owner);
+const uuid = (v) =>
+  typeof v === "string" &&
+  /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(v);
+
+async function ensurePassRecord(ownerId, teamId, designRecord) {
+  const existingPass = await db
+    .from("ar_passes")
+    .select("*")
+    .eq("owner", ownerId)
+    .maybeSingle();
+  let p = take(existingPass);
+  if (!p) {
+    const data = createPassRecord(designRecord),
+      r = await db
+        .from("ar_passes")
+        .insert({
+          owner: ownerId,
+          team_id: teamId,
+          payload: seal(data, "pass/" + ownerId),
+        })
+        .select()
+        .single();
+    if (r.error?.code === "23505")
+      p = take(
+        await db
+          .from("ar_passes")
+          .select("*")
+          .eq("owner", ownerId)
+          .single(),
+      );
+    else p = take(r);
+    invalidatePrefix("scanner:");
+  }
+  return p;
+}
+
 export default async function handler(req, res) {
   if (cors(req, res)) return;
   try {
     const a = await auth(req, req.method !== "GET");
     if (req.method === "GET") {
-      const [designRecord, team, existingPass, ev] = await Promise.all([
+      const staffTarget = Boolean(req.query.owner);
+      let targetOwner = a.user.id;
+      let targetTeamId = a.teamId;
+      if (staffTarget) {
+        if (!a.staff) fail(403, "Organizer clearance required.");
+        if (!uuid(req.query.owner) || !uuid(req.query.team_id))
+          fail(400, "Select a valid participant and team.");
+        if (DEMO_ID && req.query.team_id === DEMO_ID)
+          fail(400, "Demo passes cannot be exported in bulk.");
+        targetOwner = req.query.owner;
+        targetTeamId = req.query.team_id;
+      }
+      const [designRecord, team, ev] = await Promise.all([
         design("pass"),
-        loadTeam(a.teamId),
-        db
-          .from("ar_passes")
-          .select("*")
-          .eq("owner", a.user.id)
-          .maybeSingle(),
+        loadTeam(targetTeamId),
         eventMeta(),
       ]);
       const published = viewDesign("pass", designRecord);
-      if (!published.enabled) {
+      if (!published.enabled && !staffTarget) {
         if (!req.query.format) return res.json({ enabled: false });
         fail(403, "Participant passes are not enabled.");
       }
-      const person = holder(team, a.user.id);
-      let p = take(existingPass);
-      if (!p) {
-        const data = createPassRecord(designRecord),
-          r = await db
-            .from("ar_passes")
-            .insert({
-              owner: a.user.id,
-              team_id: a.teamId,
-              payload: seal(data, "pass/" + a.user.id),
-            })
-            .select()
-            .single();
-        if (r.error?.code === "23505")
-          p = take(
-            await db
-              .from("ar_passes")
-              .select("*")
-              .eq("owner", a.user.id)
-              .single(),
-          );
-        else p = take(r);
-        invalidatePrefix("scanner:");
-      }
-      if (p.team_id !== a.teamId)
+      const person = holder(team, targetOwner);
+      const p = await ensurePassRecord(targetOwner, targetTeamId, designRecord);
+      if (p.team_id !== targetTeamId)
         fail(403, "Pass assignment changed. Contact the event desk.");
       const g = read(p);
       if (g.revoked)
         fail(403, "This pass has been revoked. Contact the event desk.");
       if (Date.parse(g.expires) <= Date.now())
         fail(410, "This pass has expired. Contact the event desk.");
-      const token=prefix+seal([a.user.id,g.nonce],'gate-qr/v1');
+      const token=prefix+seal([targetOwner,g.nonce],'gate-qr/v1');
       const passTitle = person.demo
         ? 'SIMULATION ACCESS'
         : published.awardTitle || 'PARTICIPANT CLEARANCE';
@@ -74,13 +96,151 @@ export default async function handler(req, res) {
         expires: g.expires,
         checkedIn: g.checkedIn,
         token,
-        enabled:true,layout:published,event:ev,
+        enabled: !!published.enabled,
+        layout: published,
+        event: ev,
       });
     }
     if (req.method !== "POST") fail(405, "Method not allowed.");
+    const b = req.body || {};
+    if (b.action === "bulk_prepare") {
+      if (!Array.isArray(b.participants) || !b.participants.length || b.participants.length > 500)
+        fail(400, "Select 1 to 500 participants to export.");
+      const items = [];
+      const seenOwners = new Map();
+      for (const raw of b.participants) {
+        if (!raw || !uuid(raw.owner) || !uuid(raw.team_id))
+          fail(400, "Each selected participant must belong to a valid team.");
+        if (DEMO_ID && raw.team_id === DEMO_ID)
+          fail(400, "Demo passes cannot be exported in bulk.");
+        const prevTeam = seenOwners.get(raw.owner);
+        if (prevTeam && prevTeam !== raw.team_id)
+          fail(400, "Conflicting team assignment for selected participant.");
+        if (!prevTeam) {
+          seenOwners.set(raw.owner, raw.team_id);
+          items.push({ owner: raw.owner, team_id: raw.team_id });
+        }
+      }
+      const [designRecord, ev] = await Promise.all([design("pass"), eventMeta()]);
+      const published = viewDesign("pass", designRecord);
+      const uniqueTeams = [...new Set(items.map((x) => x.team_id))];
+      const loadedTeams = await Promise.all(uniqueTeams.map((id) => loadTeam(id)));
+      const teamsById = new Map(uniqueTeams.map((id, i) => [id, loadedTeams[i]]));
+      const existingByOwner = new Map();
+      for (let i = 0; i < items.length; i += 100) {
+        const chunkOwners = items.slice(i, i + 100).map((x) => x.owner);
+        const rows = take(
+          await db.from("ar_passes").select("*").in("owner", chunkOwners),
+        );
+        for (const p of rows) existingByOwner.set(p.owner, p);
+      }
+      const toInsert = [];
+      const resolvedByOwner = new Map();
+      const skipped = [];
+      for (const item of items) {
+        const team = teamsById.get(item.team_id);
+        const person = holder(team, item.owner);
+        const existing = existingByOwner.get(item.owner);
+        if (existing) {
+          if (existing.team_id !== item.team_id)
+            fail(403, "Pass assignment changed. Refresh the participant list.");
+          const g = read(existing);
+          if (g.revoked) {
+            skipped.push({ owner: item.owner, name: person.name, team: person.team, reason: "Revoked" });
+            continue;
+          }
+          if (Date.parse(g.expires) <= Date.now()) {
+            skipped.push({ owner: item.owner, name: person.name, team: person.team, reason: "Expired" });
+            continue;
+          }
+          resolvedByOwner.set(item.owner, { owner: item.owner, person, g });
+        } else {
+          const g = createPassRecord(designRecord);
+          toInsert.push({
+            item,
+            person,
+            g,
+            row: {
+              owner: item.owner,
+              team_id: item.team_id,
+              payload: seal(g, "pass/" + item.owner),
+            },
+          });
+        }
+      }
+      if (toInsert.length) {
+        for (let i = 0; i < toInsert.length; i += 100) {
+          const chunk = toInsert.slice(i, i + 100);
+          const inserted = take(
+            await db
+              .from("ar_passes")
+              .upsert(
+                chunk.map((x) => x.row),
+                { onConflict: "owner", ignoreDuplicates: true },
+              )
+              .select("owner"),
+          );
+          if (inserted.length === chunk.length) {
+            for (const entry of chunk) {
+              resolvedByOwner.set(entry.item.owner, {
+                owner: entry.item.owner,
+                person: entry.person,
+                g: entry.g,
+              });
+            }
+          } else {
+            const rows = take(
+              await db
+                .from("ar_passes")
+                .select("*")
+                .in("owner", chunk.map((x) => x.item.owner)),
+            );
+            const rowMap = new Map(rows.map((p) => [p.owner, p]));
+            for (const entry of chunk) {
+              const dbRow = rowMap.get(entry.item.owner);
+              const g = dbRow ? read(dbRow) : entry.g;
+              if (g.revoked) {
+                skipped.push({ owner: entry.item.owner, name: entry.person.name, team: entry.person.team, reason: "Revoked" });
+              } else if (Date.parse(g.expires) <= Date.now()) {
+                skipped.push({ owner: entry.item.owner, name: entry.person.name, team: entry.person.team, reason: "Expired" });
+              } else {
+                resolvedByOwner.set(entry.item.owner, {
+                  owner: entry.item.owner,
+                  person: entry.person,
+                  g,
+                });
+              }
+            }
+          }
+        }
+        invalidatePrefix("scanner:");
+      }
+      const passes = [];
+      for (const item of items) {
+        const entry = resolvedByOwner.get(item.owner);
+        if (!entry) continue;
+        const { person, g } = entry;
+        const token = prefix + seal([item.owner, g.nonce], "gate-qr/v1");
+        passes.push({
+          owner: item.owner,
+          person,
+          serial: g.serial,
+          issued: g.issued,
+          expires: g.expires,
+          checkedIn: g.checkedIn,
+          token,
+        });
+      }
+      return res.json({
+        enabled: !!published.enabled,
+        layout: published,
+        event: ev,
+        passes,
+        skipped,
+      });
+    }
     const published = viewDesign("pass", await design("pass"));
     if (!published.enabled) fail(403, "Participant passes are not enabled.");
-    const b = req.body || {};
     if (b.action === "reissue") {
       const t = await loadTeam(b.team_id);
       holder(t, b.owner);

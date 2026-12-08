@@ -3,15 +3,33 @@ import { cors, auth, take, fail, done, text, link } from "../_lib/access.js";
 import { invalidate, invalidatePrefix } from "../_lib/cache.js";
 import { storeTeam, readTeam, open } from "../_lib/vault.js";
 import { DEMO_ID } from '../_lib/portal-session.js';
-import {fallbackCode} from '../_lib/credentials.js';
+import {
+  fallbackCode,
+  teamLogoBytes,
+  teamLogoUrl,
+  teamLogoKey,
+  saveTeamLogo,
+  deleteTeamLogo,
+} from '../_lib/credentials.js';
 export default async function handler(req, res) {
   if (cors(req, res)) return;
   try {
-    const a = await auth(req),
+    const a = await auth(req, false, true),
       b = req.body || {};
-    if(!a.staff && ((req.query.user_id && req.query.user_id!==a.teamId) || (b.user_id && b.user_id!==a.teamId)))
+    if (req.method !== "GET" && a.individual && !(req.method === "PUT" && b.action === "logo"))
+      fail(403, "Changes to assigned participant records require an administrator.");
+    if(!a.staff && ((req.query.user_id && req.query.user_id!==a.teamId) || (req.query.team_id && req.query.team_id!==a.teamId) || (b.user_id && b.user_id!==a.teamId)))
       fail(403,'You can only access your assigned workspace.');
     if(req.method==='POST')return res.status(405).json({error:'Self-service registration is not available.'});
+    if (req.method === "GET" && req.query.logo === "1") {
+      const logoTeamId = a.staff && req.query.team_id ? String(req.query.team_id) : a.teamId;
+      const logo = await teamLogoBytes(logoTeamId);
+      if (!logo) fail(404, "Team logo not found.");
+      res.setHeader("Content-Type", logo.mime);
+      res.setHeader("Cache-Control", "private, max-age=300, stale-while-revalidate=600");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      return res.send(logo.bytes);
+    }
     if (req.method === "GET") {
       if (req.query.all === "1" && !a.staff)
         fail(403, "Organizer clearance required.");
@@ -21,10 +39,35 @@ export default async function handler(req, res) {
         .order("created_at", { ascending: false });
       if (req.query.all !== "1") q = q.eq("user_id", a.teamId);
       else if (DEMO_ID) q=q.neq('user_id',DEMO_ID);
-      const teams=take(await q).map(readTeam).map(t=>({...t,team_code:t.ar_team_codes?.[0]?.code||fallbackCode(t.user_id)})).map(t=>a.individual?{...t,email:'',members:t.members.filter(m=>m.id===a.user.id)}:t);
+      const logoQuery = req.query.all === "1"
+        ? db.from("ar_designs").select("id,revision").like("id", "team-logo:%")
+        : db.from("ar_designs").select("id,revision").eq("id", teamLogoKey(a.teamId));
+      const [teamsRows, logosRows, evRow] = await Promise.all([
+        q.then(take),
+        logoQuery.then(take),
+        db.from("ar_event").select("info").eq("id", 1).maybeSingle().then(take),
+      ]);
+      const logoRevs = new Map(
+        (logosRows || []).map((r) => [r.id.slice("team-logo:".length), r.revision]),
+      );
+      const deadlineMs = Date.parse(evRow?.info?.deadline || "");
+      const beforeDeadline = Number.isFinite(deadlineMs) && Date.now() <= deadlineMs;
+      const teams=teamsRows.map(readTeam).map(t=>{
+        const rev=logoRevs.get(t.user_id)||"";
+        const isLeader=!a.individual||t.members[0]?.id===a.user.id;
+        const canModify=t.can_edit===true||(t.can_edit!==false&&beforeDeadline);
+        const base={
+          ...t,
+          team_code:t.ar_team_codes?.[0]?.code||fallbackCode(t.user_id),
+          team_logo:rev?teamLogoUrl(t.user_id,rev):"",
+          is_leader:isLeader,
+          can_modify:canModify,
+        };
+        return a.individual?{...base,email:'',members:base.members.filter(m=>m.id===a.user.id)}:base;
+      });
       return res.json({teams,staff:a.staff});
     }
-    const target = a.staff && b.user_id ? b.user_id : a.user.id;
+    const target = a.staff && b.user_id ? b.user_id : a.teamId;
     if(DEMO_ID && target===DEMO_ID)fail(403,'The fictional demo roster cannot be changed.');
     if (req.method === "DELETE") {
       const current=take(await db.from('ar_teams').select('user_id,members').eq('user_id',target).maybeSingle());
@@ -35,10 +78,32 @@ export default async function handler(req, res) {
       );
       const files=certs.map(c=>open(c.path,'certificate/'+c.id+'/file'));
       for(const bucket of ['aarambh-certificates','aarambh-secure-files']){const paths=files.filter(f=>f.path&&(f.secure?'aarambh-secure-files':'aarambh-certificates')===bucket).map(f=>f.path);if(paths.length)take(await db.storage.from(bucket).remove(paths));}
+      await deleteTeamLogo(target);
       take(await db.from("ar_teams").delete().eq("user_id", target));
       invalidate("team:" + target);
       invalidatePrefix("scanner:");
       return res.json({ ok: true });
+    }
+    if (req.method === "PUT" && b.action === "logo") {
+      const [event, original] = await Promise.all([
+        db.from("ar_event").select("info").eq("id", 1).single().then(take),
+        db.from("ar_teams").select("user_id,members,can_edit").eq("user_id", target).maybeSingle().then(take),
+      ]);
+      if (!original) fail(404, "Team not found.");
+      if (!a.staff) {
+        const members = readTeam(original).members;
+        if (a.individual && members[0]?.id !== a.user.id)
+          fail(403, "Only the team leader can configure the team logo.");
+        if (original.can_edit === false)
+          fail(403, "Team detail modification is locked by the organizer.");
+        if (
+          original.can_edit !== true &&
+          Date.now() > Date.parse(event.info.deadline)
+        )
+          fail(403, "Team detail modification has not been enabled by the organizer.");
+      }
+      const saved = await saveTeamLogo(target, b);
+      return res.json({ ok: true, team_logo: saved.logo });
     }
     if (req.method === "PUT" && b.action === "permission") {
       if (!a.staff) fail(403, "Organizer clearance required.");

@@ -18,7 +18,9 @@ import { Load, ErrorLine, Modal, Empty } from "./UI";
 import { ParticipantDirectory, EventSettings } from './AdminTools';
 import {PassScanner,DesignStudio} from './CredentialDesk';
 import {BulkImport} from './BulkImport';
+import {BulkPassExport} from './BulkPassExport';
 import {AssignmentDesk} from './CertificateAssignments';
+import {TeamLogoControl} from './TeamLogoControl';
 export function Organizer({
   data,
   user,
@@ -152,7 +154,7 @@ export function Organizer({
         </div>
       </div>
       <div className="tab-bar">
-        {["Participants", "Teams", "Pass scanner", "Credential studio", "Bulk import", "Event settings", "Publishing", "Results", "Certificates"].map(
+        {["Participants", "Teams", "Bulk passes", "Pass scanner", "Credential studio", "Bulk import", "Event settings", "Publishing", "Results", "Certificates"].map(
           (x) => (
             <button
               key={x}
@@ -174,7 +176,7 @@ export function Organizer({
           {note}
         </div>
       )}
-      {tab==='Pass scanner'?<PassScanner teams={teams}/>:tab==='Credential studio'?<DesignStudio onAssign={()=>setTab('Certificates')}/>:tab==='Bulk import'?<BulkImport refresh={async()=>{await Promise.all([load(),refresh()])}}/>:tab==='Participants'?<ParticipantDirectory teams={teams} data={data} refresh={load}/>:tab==='Event settings'?<EventSettings info={data.event.info} refresh={refresh}/>:tab==='Teams' ? (
+      {tab==='Bulk passes'?<BulkPassExport teams={teams} studio={()=>setTab('Credential studio')}/>:tab==='Pass scanner'?<PassScanner teams={teams}/>:tab==='Credential studio'?<DesignStudio onAssign={()=>setTab('Certificates')}/>:tab==='Bulk import'?<BulkImport refresh={async()=>{await Promise.all([load(),refresh()])}}/>:tab==='Participants'?<ParticipantDirectory teams={teams} data={data} refresh={load}/>:tab==='Event settings'?<EventSettings info={data.event.info} refresh={refresh}/>:tab==='Teams' ? (
         <>
           <label className="search">
             <Search size={16} />
@@ -212,6 +214,21 @@ export function Organizer({
                     Review presentation <ArrowUpRight size={13} />
                   </a>}
                 </>
+              <TeamLogoControl
+                teamId={t.user_id}
+                teamName={t.name}
+                logoUrl={t.team_logo}
+                canEdit
+                onUpdated={(nextLogo) => {
+                  setTeams((prev) =>
+                    prev.map((x) =>
+                      x.user_id === t.user_id
+                        ? { ...x, team_logo: nextLogo }
+                        : x,
+                    ),
+                  );
+                }}
+              />
               <div className="actions">
                 <button className="btn" onClick={() => setEditing(t)}>
                   <Edit3 size={14} /> Edit dossier

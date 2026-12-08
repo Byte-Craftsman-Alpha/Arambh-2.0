@@ -33,7 +33,7 @@ export type CustomField = Field & {
   text?: string;
   source?: DynamicSource;
 };
-export type SelectableLayer = "qr" | LayerKey | "footer" | string;
+export type SelectableLayer = "qr" | "logo" | LayerKey | "footer" | string;
 export type EventMeta = {
   title: string;
   day: string;
@@ -51,6 +51,7 @@ export type Layout = {
   paper: { label: string; widthMm: number; heightMm: number };
   footer: Field;
   qr: { x: number; y: number; size: number; visible?: boolean };
+  logo?: { x: number; y: number; size: number; visible?: boolean };
   fields: Record<LayerKey, Field>;
   customFields?: CustomField[];
   background: string;
@@ -68,6 +69,7 @@ export type Person = {
   institution: string;
   track: string;
   status?: string;
+  teamLogo?: string;
   demo: boolean;
 };
 export type Pass = {
@@ -205,6 +207,7 @@ export async function paint(
   footer: string,
   dates?: { issued?: string; expires?: string },
   ev?: EventMeta,
+  options?: { previewLogoPlaceholder?: boolean },
 ) {
   const off = document.createElement("canvas");
   off.width = layout.width;
@@ -212,9 +215,13 @@ export async function paint(
   const ctx = off.getContext("2d");
   if (!ctx) throw new Error("Canvas is unavailable in this browser.");
   const qrOn = layout.qr.visible !== false;
-  const [bg, qr] = await Promise.all([
+  const logoOn = layout.logo?.visible === true;
+  const [bg, qr, logoImg] = await Promise.all([
     cachedImage(layout.background),
     qrOn ? cachedQR(token) : Promise.resolve(null),
+    logoOn && p.teamLogo
+      ? cachedImage(p.teamLogo).catch(() => null)
+      : Promise.resolve(null),
     ensureFonts(layout),
   ]);
   ctx.drawImage(bg, 0, 0, off.width, off.height);
@@ -271,6 +278,36 @@ export async function paint(
   if (qr && qrOn) {
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(qr, layout.qr.x, layout.qr.y, layout.qr.size, layout.qr.size);
+  }
+  if (logoOn && layout.logo) {
+    const { x: lx, y: ly, size: ls } = layout.logo;
+    if (logoImg && logoImg.width > 0 && logoImg.height > 0) {
+      const scale = Math.min(ls / logoImg.width, ls / logoImg.height);
+      const dw = logoImg.width * scale;
+      const dh = logoImg.height * scale;
+      const dx = lx + (ls - dw) / 2;
+      const dy = ly + (ls - dh) / 2;
+      ctx.save();
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(logoImg, dx, dy, dw, dh);
+      ctx.restore();
+    } else if (options?.previewLogoPlaceholder) {
+      ctx.save();
+      ctx.fillStyle = "rgba(185, 247, 128, 0.08)";
+      ctx.strokeStyle = "rgba(185, 247, 128, 0.72)";
+      ctx.lineWidth = Math.max(2, Math.round(ls * 0.02));
+      ctx.setLineDash([Math.max(4, Math.round(ls * 0.06)), Math.max(3, Math.round(ls * 0.04))]);
+      ctx.fillRect(lx, ly, ls, ls);
+      ctx.strokeRect(lx, ly, ls, ls);
+      ctx.setLineDash([]);
+      ctx.fillStyle = "#b9f780";
+      ctx.font = `600 ${Math.max(10, Math.round(ls * 0.13))}px Plex`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("TEAM LOGO", lx + ls / 2, ly + ls / 2, ls * 0.86);
+      ctx.restore();
+    }
   }
   const footText = (layout.footer?.prefix || "") + footer;
   drawTextLayer(layout.footer, footText);
@@ -342,6 +379,22 @@ export function scaleLayoutToSize(
     x: Math.max(0, Math.min(width - qrSize, Math.round(current.qr.x * sx))),
     y: Math.max(0, Math.min(height - qrSize, Math.round(current.qr.y * sy))),
   };
+  const baseLogo = current.logo || {
+    x: kind === "pass" ? 820 : 1454,
+    y: kind === "pass" ? 54 : 120,
+    size: kind === "pass" ? 136 : 180,
+    visible: false,
+  };
+  const logoSize = Math.max(
+    40,
+    Math.min(Math.min(width, height) - 20, Math.round(baseLogo.size * s)),
+  );
+  const logo = {
+    visible: baseLogo.visible === true,
+    size: logoSize,
+    x: Math.max(0, Math.min(width - logoSize, Math.round(baseLogo.x * sx))),
+    y: Math.max(0, Math.min(height - logoSize, Math.round(baseLogo.y * sy))),
+  };
   const scaleBox = (f: Field) => {
     const size = Math.max(8, Math.min(220, Math.round(f.size * s)));
     const x = Math.max(0, Math.min(width - 40, Math.round(f.x * sx)));
@@ -373,6 +426,7 @@ export function scaleLayoutToSize(
     height,
     paper,
     qr,
+    logo,
     fields,
     customFields,
     footer: scaledFooter,
@@ -414,6 +468,53 @@ export async function adaptiveBackground(
       throw new Error("Background is too detailed. Use a smaller image.");
     const adapted = scaleLayoutToSize(current, width, height, kind);
     return { ...adapted, custom: true, background: src };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+export async function adaptiveTeamLogo(file: File): Promise<{
+  image: string;
+  mime: "image/png" | "image/jpeg";
+  dataUrl: string;
+}> {
+  if (
+    !["image/jpeg", "image/png", "image/webp"].includes(file.type) ||
+    file.size > 5000000
+  ) {
+    throw new Error("Choose a PNG, JPEG, or WebP logo under 5 MB.");
+  }
+  const url = URL.createObjectURL(file);
+  try {
+    const im = await loadImage(url);
+    const maxEdge = 512;
+    const scale = Math.min(1, maxEdge / Math.max(im.width, im.height));
+    const width = Math.max(32, Math.min(512, Math.round(im.width * scale)));
+    const height = Math.max(32, Math.min(512, Math.round(im.height * scale)));
+    const c = document.createElement("canvas");
+    c.width = width;
+    c.height = height;
+    const g = c.getContext("2d")!;
+    g.clearRect(0, 0, width, height);
+    g.drawImage(im, 0, 0, width, height);
+    let mime: "image/png" | "image/jpeg" =
+      file.type === "image/jpeg" ? "image/jpeg" : "image/png";
+    let dataUrl =
+      mime === "image/png"
+        ? c.toDataURL("image/png")
+        : c.toDataURL("image/jpeg", 0.9);
+    if (dataUrl.split(",")[1].length * 0.75 > 760000) {
+      mime = "image/jpeg";
+      for (const q of [0.88, 0.78, 0.65]) {
+        dataUrl = c.toDataURL("image/jpeg", q);
+        if (dataUrl.split(",")[1].length * 0.75 <= 760000) break;
+      }
+    }
+    const base64 = dataUrl.split(",")[1];
+    if (base64.length * 0.75 > 780000) {
+      throw new Error("Logo image is too large. Use a simpler image.");
+    }
+    return { image: base64, mime, dataUrl };
   } finally {
     URL.revokeObjectURL(url);
   }

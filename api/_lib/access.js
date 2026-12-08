@@ -18,14 +18,14 @@ export function cors(req, res) {
 export function fail(code, message) {
   throw Object.assign(new Error(message), { status: code });
 }
-export async function auth(req, staff = false) {
+export async function auth(req, staff = false, allowIndividual = false) {
   const session=await resolveSession(req);
   if(!session)fail(401,"Please sign in with your assigned username and password.");
   const data={user:session.user};
   if(req.method!=='GET'){
     requireWriteOrigin(req);
     if(session.info.demo)fail(403,'The demo workspace is read-only.');
-    if(session.info.individual)fail(403,'Changes to assigned participant records require an administrator.');
+    if(session.info.individual && !allowIndividual)fail(403,'Changes to assigned participant records require an administrator.');
   }
   const { data: role, error: re } = await db
     .from("ar_staff")

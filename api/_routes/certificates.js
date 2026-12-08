@@ -119,8 +119,8 @@ export default async function handler(req, res) {
       });
     }
     const a = await auth(req, req.method !== "GET");
-    if(req.method==='GET' && (req.query.download||req.query.prepare||req.query.artwork)){
-      const code=text(req.query.download||req.query.prepare||req.query.artwork,80).toUpperCase();
+    if(req.method==='GET' && (req.query.download||req.query.prepare||req.query.artwork||req.query.logo)){
+      const code=text(req.query.download||req.query.prepare||req.query.artwork||req.query.logo,80).toUpperCase();
       if(!/^AR2-[A-F0-9]{20}$/.test(code))fail(404,'Credential not found.');
       let query=db.from('ar_certs').select('*').eq('id',hash(code));
       if(!a.staff)query=query.eq('team_id',a.teamId);
@@ -134,6 +134,7 @@ export default async function handler(req, res) {
       if(req.query.prepare){if(!recordData.assigned||recordData.recipientId!==a.user.id)fail(403,'Only the assigned recipient may prepare this certificate.');const ready=await prepareAssigned(c,helpers);return res.json({id:code,ready:!!ready.digest});}
       if(!c.digest)fail(409,'The participant’s profile has not prepared this document yet.');
       if(req.query.artwork){if(!recordData.edition)fail(404,'No template preview is available.');res.setHeader('Content-Type','image/jpeg');res.setHeader('Cache-Control','private, max-age=300, stale-while-revalidate=600');return res.send(await backgroundBytes('certificate',recordData.edition));}
+      if(req.query.logo){if(!recordData.teamLogoAsset?.asset)fail(404,'No team logo preview is available.');const logoBlob=take(await db.storage.from(BUCKET).download(recordData.teamLogoAsset.asset));res.setHeader('Content-Type',recordData.teamLogoAsset.mime||'image/png');res.setHeader('Cache-Control','private, max-age=300, stale-while-revalidate=600');return res.send(openBytes(Buffer.from(await logoBlob.arrayBuffer()),'design-image/'+recordData.teamLogoAsset.asset));}
       const pdf=take(await db.storage.from(recordData.secure?BUCKET:'aarambh-certificates').download(recordData.path));
       const stored=Buffer.from(await pdf.arrayBuffer());const bytes=recordData.secure?openBytes(stored,'certificate-file/'+c.id):stored;
       if(hash(bytes)!==c.digest)fail(422,'The stored PDF no longer matches its signed record.');
@@ -175,7 +176,7 @@ export default async function handler(req, res) {
               created_at: r.created_at,
               verification:r.verification||'',
               assigned:!!r.assigned,pending:!r.digest,recipientId:recipients.get(c.id),certificateType:r.awardType||describeAward(r.title).kind,
-              preview:r.assigned&&r.digest&&!r.revoked&&req.query.all!=='1'?{person:r.person,event:ev,layout:{...r.edition.layout,revision:r.edition.revision,background:'/api/certificates?artwork='+encodeURIComponent(r.code)}}:null,
+              preview:r.assigned&&r.digest&&!r.revoked&&req.query.all!=='1'?{person:{...r.person,teamLogo:r.teamLogoAsset?'/api/certificates?logo='+encodeURIComponent(r.code):''},event:ev,layout:{...r.edition.layout,revision:r.edition.revision,background:'/api/certificates?artwork='+encodeURIComponent(r.code)}}:null,
               url: r.revoked||!r.digest ? "" : '/api/certificates?download='+encodeURIComponent(r.code),
             };
           })

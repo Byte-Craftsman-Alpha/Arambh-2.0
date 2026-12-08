@@ -11,6 +11,7 @@ import type { Hub, Team, PortalUser } from "../lib/client";
 import { Modal, ErrorLine, Load, External } from "./UI";
 import {ParticipantPass} from './CredentialDesk';
 import {CertificateWallet} from './CertificateAssignments';
+import {TeamLogoControl} from './TeamLogoControl';
 export function AuthForm({ organizer = false }: { organizer?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -382,6 +383,8 @@ export function Portal({ data, user }: { data: Hub; user: PortalUser | null }) {
   if (!user) return <AuthForm />;
   if (loading) return <Load />;
   const t = teams[0];
+  const isLeader = !user.demo && Boolean(t && (t.is_leader ?? !user.individual));
+  const canModifyTeam = isLeader && Boolean(t?.can_modify);
   return (
     <>
       <div className="account-bar">
@@ -409,7 +412,7 @@ export function Portal({ data, user }: { data: Hub; user: PortalUser | null }) {
       {!err && (
         <>
           {user.demo&&<div className="info-box"><ShieldCheck size={18}/><span><strong>Read-only demo.</strong> Explore a fictional team, its proposal, and a sample credential. No live participant records are included.</span></div>}
-          {t&&!staff&&<ParticipantPass/>}
+          {t&&!staff&&<ParticipantPass logoKey={t.team_logo||""}/>}
           <div className="form-panel">
             <div className="panel-title">
               <UsersRound size={22} />
@@ -437,11 +440,40 @@ export function Portal({ data, user }: { data: Hub; user: PortalUser | null }) {
                       <span>0{i + 1}</span>
                       <strong>{m.name}</strong>
                       <small>
-                        {user.individual?'Participant · ':i === 0 ? "Captain · " : ""}BTech year {m.year}
+                        {t.is_leader && m.id === user.id
+                          ? "Team leader · "
+                          : user.individual
+                            ? "Participant · "
+                            : i === 0
+                              ? "Captain · "
+                              : ""}
+                        BTech year {m.year}
                       </small>
                     </div>
                   ))}
                 </div>
+                {!user.demo && (isLeader || Boolean(t.team_logo)) && (
+                  <TeamLogoControl
+                    teamId={t.user_id}
+                    teamName={t.name}
+                    logoUrl={t.team_logo}
+                    canEdit={canModifyTeam}
+                    lockNote={
+                      isLeader
+                        ? "Team detail modification is not enabled by the organizer."
+                        : "Only the team leader can change the team logo."
+                    }
+                    onUpdated={(nextLogo) => {
+                      setTeams((prev) =>
+                        prev.map((x) =>
+                          x.user_id === t.user_id
+                            ? { ...x, team_logo: nextLogo }
+                            : x,
+                        ),
+                      );
+                    }}
+                  />
+                )}
                 <div className="actions">
                   {!user.demo && !user.individual && t.can_edit !== false && (
                     <button className="btn primary" onClick={() => setEdit(true)}>
