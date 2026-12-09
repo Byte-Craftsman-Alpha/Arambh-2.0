@@ -1,0 +1,774 @@
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import {
+  Edit3,
+  Plus,
+  Radio,
+  RotateCcw,
+  Save,
+  Search,
+  Trash2,
+  Trophy,
+} from "lucide-react";
+import { api, msg, notifyLeaderboardUpdate } from "../lib/client";
+import type {
+  Hub,
+  LeaderboardEntry,
+  LeaderboardPayload,
+  Team,
+} from "../lib/client";
+import { Empty, ErrorLine, Load, Modal } from "./UI";
+import "./leaderboard.css";
+
+function formatPoints(pts: number) {
+  return Number.isInteger(pts) ? String(pts) : pts.toFixed(2).replace(/\.?0+$/, "");
+}
+
+function ScoreInput({
+  entry,
+  disabled,
+  onSave,
+}: {
+  entry: LeaderboardEntry;
+  disabled: boolean;
+  onSave: (id: string, points: number) => Promise<void>;
+}) {
+  const [val, setVal] = useState(() => formatPoints(entry.points));
+
+  const parsed = Number(val);
+  const valid = val.trim() !== "" && Number.isFinite(parsed) && parsed >= 0;
+  const changed = valid && Math.round(parsed * 100) / 100 !== entry.points;
+
+  return (
+    <form
+      className="lb-inline-set"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!valid || disabled) return;
+        void onSave(entry.id, Math.round(parsed * 100) / 100);
+      }}
+    >
+      <input
+        type="number"
+        min={0}
+        max={1000000}
+        step="any"
+        aria-label={`Set points for ${entry.teamName}`}
+        value={val}
+        onChange={(e) => setVal(e.target.value)}
+        disabled={disabled}
+      />
+      <button
+        type="submit"
+        className="btn"
+        disabled={disabled || !valid || !changed}
+      >
+        <Save size={13} /> Set
+      </button>
+    </form>
+  );
+}
+
+export function LeaderboardAdmin({
+  teams,
+  data,
+  refresh,
+}: {
+  teams: Team[];
+  data: Hub;
+  refresh: () => Promise<void>;
+}) {
+  const [entries, setEntries] = useState<LeaderboardEntry[]>(
+    () => data.leaderboard?.entries || [],
+  );
+  const [loading, setLoading] = useState(true);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [error, setError] = useState("");
+  const [note, setNote] = useState("");
+  const [query, setQuery] = useState("");
+
+  // Add form state
+  const [teamName, setTeamName] = useState("");
+  const [teamNameFocused, setTeamNameFocused] = useState(false);
+  const [activeTeamSuggestion, setActiveTeamSuggestion] = useState(-1);
+  const [points, setPoints] = useState("0");
+  const [track, setTrack] = useState("");
+  const [teamCode, setTeamCode] = useState("");
+  const [project, setProject] = useState("");
+  const [prefillId, setPrefillId] = useState("");
+
+  // Edit & confirm modals
+  const [editing, setEditing] = useState<LeaderboardEntry | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editPoints, setEditPoints] = useState("0");
+  const [editTrack, setEditTrack] = useState("");
+  const [editCode, setEditCode] = useState("");
+  const [editProject, setEditProject] = useState("");
+  const [confirmRemove, setConfirmRemove] = useState<
+    LeaderboardEntry | "all" | null
+  >(null);
+
+  const deferredQuery = useDeferredValue(query);
+
+  useEffect(() => {
+    let active = true;
+    (api("leaderboard") as Promise<LeaderboardPayload>)
+      .then((res) => {
+        if (active) setEntries(res.entries || []);
+      })
+      .catch((e) => {
+        if (active) setError(msg(e));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const syncAfterMutation = (res: LeaderboardPayload) => {
+    setEntries(res.entries || []);
+    notifyLeaderboardUpdate(res);
+    void refresh().catch(() => {});
+  };
+
+  const registeredChoices = useMemo(() => {
+    const onBoard = new Set(entries.map((e) => e.teamName.toLowerCase()));
+    return teams.filter((t) => !onBoard.has(t.name.trim().toLowerCase()));
+  }, [teams, entries]);
+
+  const teamSuggestions = useMemo(() => {
+    const search = teamName.trim().toLowerCase();
+    if (!search) return [];
+    return registeredChoices.filter((t) =>
+      t.name.toLowerCase().includes(search),
+    );
+  }, [registeredChoices, teamName]);
+  const showTeamSuggestions =
+    teamNameFocused && teamSuggestions.length > 0;
+
+  const filtered = useMemo(() => {
+    const q = deferredQuery.trim().toLowerCase();
+    if (!q) return entries;
+    return entries.filter(
+      (e) =>
+        e.teamName.toLowerCase().includes(q) ||
+        e.track.toLowerCase().includes(q) ||
+        e.teamCode.toLowerCase().includes(q) ||
+        e.project.toLowerCase().includes(q),
+    );
+  }, [entries, deferredQuery]);
+
+  const scoredCount = useMemo(
+    () => entries.filter((e) => e.points > 0).length,
+    [entries],
+  );
+  const topScore = entries.length ? entries[0].points : 0;
+
+  const handlePrefill = (userId: string) => {
+    setPrefillId(userId);
+    if (!userId) return;
+    const t = teams.find((x) => x.user_id === userId);
+    if (!t) return;
+    setTeamName(t.name);
+    setTeamCode(t.team_code || "");
+    const tr = data.tracks.find((x) => x.id === t.track_id)?.title || "";
+    setTrack(tr);
+    setProject((t.project || "").slice(0, 160));
+  };
+
+  const handleAdd = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError("");
+    setNote("");
+    const trimmed = teamName.trim();
+    if (!trimmed) {
+      setError("Enter a team name.");
+      return;
+    }
+    const pts = points.trim() === "" ? 0 : Number(points);
+    if (!Number.isFinite(pts) || pts < 0) {
+      setError("Points must be 0 or higher.");
+      return;
+    }
+
+    setAdding(true);
+    try {
+      const res = (await api("leaderboard", "POST", {
+        teamName: trimmed,
+        points: Math.round(pts * 100) / 100,
+        track: track.trim(),
+        teamCode: teamCode.trim(),
+        project: project.trim(),
+      })) as LeaderboardPayload;
+      syncAfterMutation(res);
+      setTeamName("");
+      setPoints("0");
+      setTrack("");
+      setTeamCode("");
+      setProject("");
+      setPrefillId("");
+      setNote(`Added "${trimmed}" (${formatPoints(pts)} pts) — live leaderboard updated.`);
+    } catch (err) {
+      setError(msg(err));
+    } finally {
+      setAdding(false);
+    }
+  };
+
+  const adjustPoints = async (id: string, delta: number) => {
+    setError("");
+    setNote("");
+    setBusyId(id);
+    try {
+      const res = (await api("leaderboard", "PUT", {
+        id,
+        action: "adjust",
+        delta,
+      })) as LeaderboardPayload;
+      syncAfterMutation(res);
+      setNote("Score updated and broadcast live.");
+    } catch (err) {
+      setError(msg(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const setExactPoints = async (id: string, nextPoints: number) => {
+    setError("");
+    setNote("");
+    setBusyId(id);
+    try {
+      const res = (await api("leaderboard", "PUT", {
+        id,
+        points: nextPoints,
+      })) as LeaderboardPayload;
+      syncAfterMutation(res);
+      setNote("Points updated and rankings recalculated live.");
+    } catch (err) {
+      setError(msg(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const openEdit = (entry: LeaderboardEntry) => {
+    setError("");
+    setNote("");
+    setEditing(entry);
+    setEditName(entry.teamName);
+    setEditPoints(formatPoints(entry.points));
+    setEditTrack(entry.track);
+    setEditCode(entry.teamCode);
+    setEditProject(entry.project);
+  };
+
+  const saveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editing) return;
+    setError("");
+    const pts = editPoints.trim() === "" ? 0 : Number(editPoints);
+    if (!Number.isFinite(pts) || pts < 0) {
+      setError("Points must be 0 or higher.");
+      return;
+    }
+    setBusyId(editing.id);
+    try {
+      const res = (await api("leaderboard", "PUT", {
+        id: editing.id,
+        teamName: editName.trim(),
+        points: Math.round(pts * 100) / 100,
+        track: editTrack.trim(),
+        teamCode: editCode.trim(),
+        project: editProject.trim(),
+      })) as LeaderboardPayload;
+      syncAfterMutation(res);
+      setEditing(null);
+      setNote("Leaderboard entry updated live.");
+    } catch (err) {
+      setError(msg(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const confirmDelete = async () => {
+    if (!confirmRemove) return;
+    setError("");
+    setNote("");
+    setBusyId(confirmRemove === "all" ? "all" : confirmRemove.id);
+    try {
+      const res = (await api(
+        "leaderboard",
+        "DELETE",
+        confirmRemove === "all" ? { clear: true } : { id: confirmRemove.id },
+      )) as LeaderboardPayload;
+      syncAfterMutation(res);
+      setNote(
+        confirmRemove === "all"
+          ? "Leaderboard cleared live."
+          : `Removed "${confirmRemove.teamName}" from the leaderboard.`,
+      );
+      setConfirmRemove(null);
+    } catch (err) {
+      setError(msg(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  if (loading) return <Load />;
+
+  return (
+    <div className="admin-tool lb-admin-wrap">
+      <div className="admin-section-top">
+        <div>
+          <div className="eyebrow">REAL-TIME RANKING DESK</div>
+          <h3>Live leaderboard control</h3>
+          <p>
+            Add any team name (even starting at 0 points) and update points anytime. Rankings sort automatically and broadcast live to the main page.
+          </p>
+        </div>
+        <span className="lb-live-pill is-live">
+          <Radio size={12} /> INSTANT BROADCAST
+        </span>
+      </div>
+
+      <div className="admin-counts">
+        <span>
+          <b>{String(entries.length).padStart(2, "0")}</b> Listed teams
+        </span>
+        <span>
+          <b>{String(scoredCount).padStart(2, "0")}</b> With points
+        </span>
+        <span>
+          <b>{formatPoints(topScore)}</b> Leading score
+        </span>
+        <span>
+          <Trophy size={14} /> Auto-ranked by points
+        </span>
+      </div>
+
+      <form className="form-panel" onSubmit={handleAdd}>
+        <div className="panel-title">
+          <Plus size={18} />
+          <h3>Add team to leaderboard</h3>
+        </div>
+        <p className="small">
+          Teams appear on the public leaderboard only when added here. You can add a new team with 0 points and update its score later.
+        </p>
+
+        {registeredChoices.length > 0 && (
+          <label>
+            <span className="lb-admin-label">
+              Quick-fill from registered teams <small>(OPTIONAL)</small>
+            </span>
+            <select
+              value={prefillId}
+              onChange={(e) => handlePrefill(e.target.value)}
+            >
+              <option value="">Type a custom team name below…</option>
+              {registeredChoices.map((t) => (
+                <option key={t.user_id} value={t.user_id}>
+                  {t.name} ({t.team_code})
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+
+        <div className="lb-admin-form-grid">
+          <div className="lb-admin-field">
+            <label htmlFor="lb-admin-team-name">Team name</label>
+            <div className="lb-team-autocomplete">
+              <input
+                id="lb-admin-team-name"
+                required
+                maxLength={80}
+                value={teamName}
+                onChange={(e) => {
+                  setTeamName(e.target.value);
+                  setTeamNameFocused(true);
+                  setActiveTeamSuggestion(-1);
+                }}
+                onFocus={() => setTeamNameFocused(true)}
+                onBlur={() => {
+                  setTeamNameFocused(false);
+                  setActiveTeamSuggestion(-1);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    setTeamNameFocused(false);
+                    setActiveTeamSuggestion(-1);
+                  } else if (
+                    e.key === "ArrowDown" &&
+                    teamSuggestions.length > 0
+                  ) {
+                    e.preventDefault();
+                    setTeamNameFocused(true);
+                    setActiveTeamSuggestion((index) =>
+                      index < teamSuggestions.length - 1 ? index + 1 : 0,
+                    );
+                  } else if (
+                    e.key === "ArrowUp" &&
+                    teamSuggestions.length > 0
+                  ) {
+                    e.preventDefault();
+                    setTeamNameFocused(true);
+                    setActiveTeamSuggestion((index) =>
+                      index > 0 ? index - 1 : teamSuggestions.length - 1,
+                    );
+                  } else if (
+                    e.key === "Enter" &&
+                    showTeamSuggestions &&
+                    activeTeamSuggestion >= 0
+                  ) {
+                    e.preventDefault();
+                    setTeamName(teamSuggestions[activeTeamSuggestion].name);
+                    setTeamNameFocused(false);
+                    setActiveTeamSuggestion(-1);
+                  }
+                }}
+                placeholder="Enter new team name"
+                role="combobox"
+                aria-haspopup="listbox"
+                aria-autocomplete="list"
+                aria-expanded={showTeamSuggestions}
+                aria-controls={
+                  showTeamSuggestions ? "lb-team-suggestions" : undefined
+                }
+                aria-activedescendant={
+                  showTeamSuggestions && activeTeamSuggestion >= 0
+                    ? `lb-team-suggestion-${activeTeamSuggestion}`
+                    : undefined
+                }
+              />
+              {showTeamSuggestions && (
+                <div
+                  className="lb-team-suggestions"
+                  id="lb-team-suggestions"
+                  role="listbox"
+                  aria-label="Matching registered teams"
+                >
+                  {teamSuggestions.map((t, index) => (
+                    <div
+                      key={t.user_id}
+                      id={`lb-team-suggestion-${index}`}
+                      role="option"
+                      aria-selected={activeTeamSuggestion === index}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onMouseMove={() => setActiveTeamSuggestion(index)}
+                      onClick={() => {
+                        setTeamName(t.name);
+                        setTeamNameFocused(false);
+                        setActiveTeamSuggestion(-1);
+                      }}
+                    >
+                      {t.name}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+          <label>
+            Initial points
+            <input
+              type="number"
+              min={0}
+              max={1000000}
+              step="any"
+              value={points}
+              onChange={(e) => setPoints(e.target.value)}
+              placeholder="0"
+            />
+          </label>
+          <label>
+            <span className="lb-admin-label">
+              Track <small>(OPTIONAL)</small>
+            </span>
+            <input
+              list="lb-track-suggestions"
+              maxLength={80}
+              value={track}
+              onChange={(e) => setTrack(e.target.value)}
+              placeholder="e.g. Digital Reality"
+            />
+            <datalist id="lb-track-suggestions">
+              {data.tracks.map((t) => (
+                <option key={t.id} value={t.title} />
+              ))}
+            </datalist>
+          </label>
+        </div>
+
+        <div className="lb-admin-secondary-grid">
+          <label>
+            <span className="lb-admin-label">
+              Project or note <small>(OPTIONAL)</small>
+            </span>
+            <input
+              maxLength={160}
+              value={project}
+              onChange={(e) => setProject(e.target.value)}
+              placeholder="Short project title or round note"
+            />
+          </label>
+          <label>
+            <span className="lb-admin-label">
+              Team code <small>(OPTIONAL)</small>
+            </span>
+            <input
+              maxLength={32}
+              value={teamCode}
+              onChange={(e) => setTeamCode(e.target.value)}
+              placeholder="e.g. AR2-101"
+            />
+          </label>
+          <button type="submit" className="btn primary" disabled={adding}>
+            <Plus size={15} /> {adding ? "Adding…" : "Add to leaderboard"}
+          </button>
+        </div>
+      </form>
+
+      <ErrorLine error={error} />
+      {note && (
+        <div className="success" role="status">
+          {note}
+        </div>
+      )}
+
+      <div className="admin-filters">
+        <label className="search">
+          <Search size={16} />
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search leaderboard teams"
+          />
+        </label>
+        {entries.length > 0 && (
+          <button
+            type="button"
+            className="btn"
+            disabled={busyId !== null}
+            onClick={() => setConfirmRemove("all")}
+          >
+            <RotateCcw size={14} /> Clear leaderboard
+          </button>
+        )}
+      </div>
+
+      {!entries.length ? (
+        <Empty title="No teams on the leaderboard yet">
+          Add a team name above (with 0 or more points) to publish it live on the website.
+        </Empty>
+      ) : !filtered.length ? (
+        <Empty title="No matching leaderboard teams">
+          Try a different search term.
+        </Empty>
+      ) : (
+        <div className="lb-admin-list">
+          {filtered.map((entry) => {
+            const isBusy = busyId === entry.id;
+            return (
+              <div className="lb-admin-row" key={entry.id}>
+                <div
+                  className={`lb-admin-rank ${entry.points === 0 ? "zero" : ""}`}
+                >
+                  <b>#{String(entry.rank).padStart(2, "0")}</b>
+                  {entry.tied && <span className="lb-tied-tag">TIED</span>}
+                </div>
+
+                <div className="lb-admin-team">
+                  <strong>
+                    {entry.teamName}{" "}
+                    {entry.teamCode && (
+                      <span className="lb-code-pill">{entry.teamCode}</span>
+                    )}
+                  </strong>
+                  <small>
+                    {[entry.track, entry.project].filter(Boolean).join(" · ") ||
+                      "No track or note"}
+                  </small>
+                </div>
+
+                <div className="lb-score-controls">
+                  {[-5, -1].map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      className="lb-step-btn neg"
+                      disabled={isBusy || entry.points === 0}
+                      onClick={() => void adjustPoints(entry.id, d)}
+                    >
+                      {d}
+                    </button>
+                  ))}
+                  {[1, 5, 10].map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      className="lb-step-btn"
+                      disabled={isBusy}
+                      onClick={() => void adjustPoints(entry.id, d)}
+                    >
+                      +{d}
+                    </button>
+                  ))}
+                  <ScoreInput
+                    key={`${entry.id}:${entry.points}`}
+                    entry={entry}
+                    disabled={isBusy}
+                    onSave={setExactPoints}
+                  />
+                </div>
+
+                <div className="lb-admin-actions">
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label={`Edit ${entry.teamName}`}
+                    title="Edit team details"
+                    disabled={isBusy}
+                    onClick={() => openEdit(entry)}
+                  >
+                    <Edit3 size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label={`Remove ${entry.teamName}`}
+                    title="Remove from leaderboard"
+                    disabled={isBusy}
+                    onClick={() => setConfirmRemove(entry)}
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {editing && (
+        <Modal
+          title="Edit leaderboard entry"
+          label="ADMIN // LEADERBOARD"
+          close={() => {
+            if (!busyId) setEditing(null);
+          }}
+        >
+          <form onSubmit={saveEdit}>
+            <label>
+              Team name
+              <input
+                required
+                maxLength={80}
+                value={editName}
+                onChange={(e) => setEditName(e.target.value)}
+              />
+            </label>
+            <label>
+              Points
+              <input
+                required
+                type="number"
+                min={0}
+                max={1000000}
+                step="any"
+                value={editPoints}
+                onChange={(e) => setEditPoints(e.target.value)}
+              />
+            </label>
+            <label>
+              Track <small>OPTIONAL</small>
+              <input
+                list="lb-track-suggestions"
+                maxLength={80}
+                value={editTrack}
+                onChange={(e) => setEditTrack(e.target.value)}
+              />
+            </label>
+            <label>
+              Team code <small>OPTIONAL</small>
+              <input
+                maxLength={32}
+                value={editCode}
+                onChange={(e) => setEditCode(e.target.value)}
+              />
+            </label>
+            <label>
+              Project or note <small>OPTIONAL</small>
+              <input
+                maxLength={160}
+                value={editProject}
+                onChange={(e) => setEditProject(e.target.value)}
+              />
+            </label>
+            <ErrorLine error={error} />
+            <div className="actions">
+              <button
+                type="button"
+                className="btn"
+                disabled={busyId === editing.id}
+                onClick={() => setEditing(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="btn primary"
+                disabled={busyId === editing.id}
+              >
+                {busyId === editing.id ? "Saving…" : "Save changes"}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {confirmRemove && (
+        <Modal
+          title={
+            confirmRemove === "all"
+              ? "Clear entire leaderboard?"
+              : `Remove ${confirmRemove.teamName}?`
+          }
+          label="ADMIN // CONFIRM REMOVAL"
+          close={() => {
+            if (!busyId) setConfirmRemove(null);
+          }}
+        >
+          <p>
+            {confirmRemove === "all"
+              ? "This removes all teams and scores from the live public leaderboard. Registered team accounts are not affected."
+              : `This removes ${confirmRemove.teamName} from the live leaderboard immediately. Registered team accounts are not affected.`}
+          </p>
+          <ErrorLine error={error} />
+          <div className="actions">
+            <button
+              type="button"
+              className="btn"
+              disabled={busyId !== null}
+              onClick={() => setConfirmRemove(null)}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn danger"
+              disabled={busyId !== null}
+              onClick={() => void confirmDelete()}
+            >
+              {busyId !== null ? "Removing…" : "Confirm removal"}
+            </button>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}

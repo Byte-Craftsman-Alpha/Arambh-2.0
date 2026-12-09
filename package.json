@@ -7,7 +7,8 @@
   },
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "node --env-file-if-exists=.env scripts/dev-local.mjs",
+    "dev:full": "npm run dev",
     "build": "tsc -b && vite build && npm run package:source && node scripts/vercel-output.mjs",
     "check:env": "node --env-file-if-exists=.env scripts/check-env.mjs",
     "db:seed": "node --env-file-if-exists=.env scripts/setup-supabase.mjs",

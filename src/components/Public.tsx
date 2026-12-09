@@ -23,6 +23,7 @@ import { api, go, msg } from "../lib/client";
 import type { Hub, Track, Post } from "../lib/client";
 import { Modal, SectionHead, External, Empty, ErrorLine } from "./UI";
 import { SlingPortal } from "./UniverseMotion";
+import { LiveLeaderboard } from "./LiveLeaderboard";
 export function TrackCards({
   data,
   open,
@@ -238,6 +239,23 @@ export function Home({
         </div>
         <span className="feed-bars">▂▃▅▇▅▃</span>
       </div>
+      <section className="section" id="live-leaderboard">
+        <SectionHead
+          n="LIVE"
+          kicker="REAL-TIME STANDINGS"
+          title="Live leaderboard"
+          right={
+            <button className="text-link" onClick={() => go("leaderboard")}>
+              Full leaderboard <ArrowUpRight size={14} />
+            </button>
+          }
+        />
+        <LiveLeaderboard
+          initial={data.leaderboard}
+          tracks={data.tracks}
+          compact
+        />
+      </section>
       <section className="section">
         <SectionHead
           n="01"

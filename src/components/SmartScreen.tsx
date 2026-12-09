@@ -28,8 +28,10 @@ import {
   VolumeX,
 } from "lucide-react";
 import { api, msg } from "../lib/client";
+import type { LeaderboardEntry } from "../lib/client";
 import { ErrorLine, Load } from "./UI";
 import "./smart-screen.css";
+import "./leaderboard.css";
 
 type ScreenMember = {
   id: string;
@@ -77,6 +79,8 @@ type ScreenPayload = {
   teams: ScreenTeam[];
   recentCheckins: CheckinFeedItem[];
   results: { rank: number; team: string; project: string }[];
+  leaderboard?: LeaderboardEntry[];
+  leaderboardUpdatedAt?: string | null;
   tracks: { id: number; title: string; subtitle: string; tag: string; color: string }[];
   event: {
     title: string;
@@ -520,6 +524,26 @@ export function SmartScreen() {
         setPulseKey((k) => k + 1);
         void fetchSnapshot();
       })
+      .on("broadcast", { event: "leaderboard" }, ({ payload }) => {
+        setPulseKey((k) => k + 1);
+        const ev = (payload || {}) as {
+          entries?: LeaderboardEntry[] | null;
+          updatedAt?: string | null;
+        };
+        if (Array.isArray(ev.entries)) {
+          setData((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  leaderboard: ev.entries || [],
+                  leaderboardUpdatedAt: ev.updatedAt || new Date().toISOString(),
+                }
+              : prev,
+          );
+        } else {
+          void fetchSnapshot();
+        }
+      })
       .subscribe((status) => {
         if (status === "SUBSCRIBED") setSocketState("live");
         else if (status === "CLOSED" || status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
@@ -865,6 +889,64 @@ export function SmartScreen() {
             })}
           </div>
         </section>
+
+        {data.leaderboard && data.leaderboard.length > 0 && (
+          <section className="screen-panel" aria-label="Live event leaderboard">
+            <div className="panel-title">
+              <div className="eyebrow">
+                <Trophy size={13} /> LIVE LEADERBOARD STANDINGS
+              </div>
+              <span className="badge">
+                {data.leaderboard.length} TEAMS · LIVE
+              </span>
+            </div>
+            <div className="lb-board">
+              <AnimatePresence initial={false}>
+                {data.leaderboard.slice(0, 8).map((entry) => (
+                  <motion.div
+                    key={entry.id}
+                    layout
+                    transition={{ duration: 0.35, ease: SNAPPY_EASE }}
+                    className={`lb-row ${entry.points > 0 && entry.rank <= 3 ? `is-top-${entry.rank}` : entry.points === 0 ? "is-zero" : ""}`}
+                  >
+                    <div className="lb-rank-cell">
+                      <span className="lb-rank-num">
+                        {String(entry.rank).padStart(2, "0")}
+                      </span>
+                      {entry.tied && <span className="lb-tied-tag">TIED</span>}
+                    </div>
+                    <div className="lb-team-cell">
+                      <div className="lb-team-title">
+                        <strong>{entry.teamName}</strong>
+                        {entry.teamCode && (
+                          <span className="lb-code-pill">{entry.teamCode}</span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="lb-meta-cell">
+                      {entry.track && (
+                        <span className="lb-track-pill">{entry.track}</span>
+                      )}
+                      {entry.project && (
+                        <small className="lb-project-text">{entry.project}</small>
+                      )}
+                    </div>
+                    <div className="lb-pts-cell">
+                      <span className={`lb-pts-badge ${entry.points === 0 ? "zero" : ""}`}>
+                        <b>
+                          {Number.isInteger(entry.points)
+                            ? entry.points
+                            : entry.points.toFixed(2).replace(/\.?0+$/, "")}
+                        </b>
+                        <small>PTS</small>
+                      </span>
+                    </div>
+                  </motion.div>
+                ))}
+              </AnimatePresence>
+            </div>
+          </section>
+        )}
 
         {/* Main Asymmetric Board: Featured Team/Participant Spotlight + Live Feed + Rules */}
         <div className="screen-board">

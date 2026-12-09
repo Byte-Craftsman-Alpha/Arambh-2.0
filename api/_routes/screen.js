@@ -5,6 +5,7 @@ import { open, readTeam } from "../_lib/vault.js";
 import { fallbackCode } from "../_lib/credentials.js";
 import { SCREEN_CHANNEL } from "../_lib/screen-broadcast.js";
 import { DEMO_ID } from "../_lib/portal-session.js";
+import { readLeaderboardDoc } from "../_lib/leaderboard.js";
 
 export default async function handler(req, res) {
   if (cors(req, res)) return;
@@ -18,7 +19,7 @@ export default async function handler(req, res) {
         .order("created_at");
       if (DEMO_ID) teamsQuery = teamsQuery.neq("user_id", DEMO_ID);
 
-      const [eventRes, tracksRes, teamsRaw, passesRaw, resultsRes] =
+      const [eventRes, tracksRes, teamsRaw, passesRaw, resultsRes, leaderboardDoc] =
         await Promise.all([
           db.from("ar_event").select("info").eq("id", 1).single(),
           db.from("ar_tracks").select("*").order("id"),
@@ -29,6 +30,7 @@ export default async function handler(req, res) {
             .select("rank,project,team_id,ar_teams(name)")
             .order("rank")
             .then(take),
+          readLeaderboardDoc().catch(() => ({ entries: [], updatedAt: null })),
         ]);
 
       const passByOwner = new Map();
@@ -136,6 +138,8 @@ export default async function handler(req, res) {
         teams,
         recentCheckins: recentCheckins.slice(0, 20),
         results: podium,
+        leaderboard: leaderboardDoc.entries,
+        leaderboardUpdatedAt: leaderboardDoc.updatedAt,
         tracks: take(tracksRes),
         event: {
           title: info.title || "Aarambh 2.0",
