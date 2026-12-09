@@ -21,6 +21,7 @@ import {BulkImport} from './BulkImport';
 import {BulkPassExport} from './BulkPassExport';
 import {AssignmentDesk} from './CertificateAssignments';
 import {TeamLogoControl} from './TeamLogoControl';
+import {LeaderboardAdmin} from './LeaderboardAdmin';
 export function Organizer({
   data,
   user,
@@ -165,7 +166,7 @@ export function Organizer({
         </div>
       </div>
       <div className="tab-bar">
-        {["Participants", "Teams", "Bulk passes", "Pass scanner", "Credential studio", "Bulk import", "Event settings", "Publishing", "Results", "Certificates"].map(
+        {["Participants", "Teams", "Leaderboard", "Bulk passes", "Pass scanner", "Credential studio", "Bulk import", "Event settings", "Publishing", "Results", "Certificates"].map(
           (x) => (
             <button
               key={x}
@@ -187,7 +188,7 @@ export function Organizer({
           {note}
         </div>
       )}
-      {tab==='Bulk passes'?<BulkPassExport teams={teams} studio={()=>setTab('Credential studio')}/>:tab==='Pass scanner'?<PassScanner teams={teams}/>:tab==='Credential studio'?<DesignStudio onAssign={()=>setTab('Certificates')}/>:tab==='Bulk import'?<BulkImport refresh={async()=>{await Promise.all([load(),refresh()])}}/>:tab==='Participants'?<ParticipantDirectory teams={teams} data={data} refresh={load}/>:tab==='Event settings'?<EventSettings info={data.event.info} refresh={refresh}/>:tab==='Teams' ? (
+      {tab==='Leaderboard'?<LeaderboardAdmin teams={teams} data={data} refresh={refresh}/>:tab==='Bulk passes'?<BulkPassExport teams={teams} studio={()=>setTab('Credential studio')}/>:tab==='Pass scanner'?<PassScanner teams={teams}/>:tab==='Credential studio'?<DesignStudio onAssign={()=>setTab('Certificates')}/>:tab==='Bulk import'?<BulkImport refresh={async()=>{await Promise.all([load(),refresh()])}}/>:tab==='Participants'?<ParticipantDirectory teams={teams} data={data} refresh={load}/>:tab==='Event settings'?<EventSettings info={data.event.info} refresh={refresh}/>:tab==='Teams' ? (
         <>
           <div className="admin-filters">
             <label className="search">

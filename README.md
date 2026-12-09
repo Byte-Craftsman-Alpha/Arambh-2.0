@@ -29,7 +29,7 @@ npm run check:env
 npm run build
 ```
 
-`npm run dev` and `npm run preview` serve the frontend only. Use `vercel dev` with a linked Development environment for the frontend and API together. `npm run build` does not require a live database key. The function initializes its client at request time.
+`npm run dev` starts the local full-stack server, including the `/api/*` routes the website needs. `npm run preview` serves the frontend only; use `vercel dev` with a linked Development environment for the frontend and API together. `npm run build` does not require a live database key. The function initializes its client at request time.
 
 `.gitignore` and `.vercelignore` exclude live `.env` files, private key files, build artifacts and local workspace metadata. Despite the historical `NEXT_PUBLIC_` names, the Supabase settings are server-side only. Vite does not expose the `NEXT_PUBLIC_` or `VITE_` namespaces to application code. **Never put secrets in `public/`, `VITE_*` or the portable deployment manifest.** The managed preview's host-provided public bindings are stripped from the exported `vercel.json`.
 

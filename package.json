@@ -7,7 +7,8 @@
   },
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "node --env-file-if-exists=.env scripts/dev-local.mjs",
+    "dev:full": "npm run dev",
     "build": "tsc -b && vite build && npm run package:source && node scripts/vercel-output.mjs",
     "check:env": "node --env-file-if-exists=.env scripts/check-env.mjs",
     "db:seed": "node --env-file-if-exists=.env scripts/setup-supabase.mjs",
@@ -23,6 +24,7 @@
     "@supabase/supabase-js": "^2.99.1",
     "@tailwindcss/vite": "^4.2.1",
     "framer-motion": "^12.35.0",
+    "gsap": "^3.15.1",
     "jsqr": "^1.4.0",
     "pdf-lib": "^1.17.1",
     "qrcode": "^1.5.4",

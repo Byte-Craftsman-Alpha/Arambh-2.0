@@ -34,9 +34,11 @@ import {
 import { Portal } from "./components/Account";
 import { Organizer } from "./components/Organizer";
 import { SmartScreen } from "./components/SmartScreen";
+import { LiveLeaderboard } from "./components/LiveLeaderboard";
 import { MotionControl, DotGridBackdrop } from "./components/UniverseMotion";
 const names: Record<string, string> = {
   overview: "Overview",
+  leaderboard: "Leaderboard",
   tracks: "Tracks",
   timeline: "Timeline",
   community: "Community",
@@ -160,7 +162,7 @@ export default function App() {
             <div className="more-wrap">
               <button
                 aria-expanded={more}
-                className={["results", "verify", "screen"].includes(page) ? "active" : ""}
+                className={["leaderboard", "results", "verify", "screen"].includes(page) ? "active" : ""}
                 onClick={() => setMore(!more)}
               >
                 More <CaretDown size={12} />
@@ -173,6 +175,7 @@ export default function App() {
                     onClick={() => setMore(false)}
                   />
                   <div className="dropdown">
+                    <a href="#leaderboard"><Trophy size={15} /> Live leaderboard</a>
                     <a href="#screen"><Monitor size={15}/> Live display</a>
                     <a href="#admin"><LockKeyhole size={15}/> Admin panel</a>
                     <a href="#results">
@@ -266,7 +269,9 @@ export default function App() {
                           ? "OPERATION SEQUENCE"
                           : page === "community"
                             ? "TRANSMISSION ARCHIVE"
-                            : "EVENT TERMINAL"
+                            : page === "leaderboard"
+                              ? "REAL-TIME STANDINGS"
+                              : "EVENT TERMINAL"
                     }
                     title={
                       page === "tracks"
@@ -275,16 +280,28 @@ export default function App() {
                           ? "Mission timeline"
                           : page === "community"
                             ? "Community transmissions"
-                            : page === "screen"
-                              ? "Event day command display"
-                              : page === "verify"
-                                ? "Credential verification"
-                                : page === "results"
-                                  ? "The final podium"
-                                  : names[page]
+                            : page === "leaderboard"
+                              ? "Live leaderboard"
+                              : page === "screen"
+                                ? "Event day command display"
+                                : page === "verify"
+                                  ? "Credential verification"
+                                  : page === "results"
+                                    ? "The final podium"
+                                    : names[page]
                     }
                   />
-                  {page === "tracks" ? (
+                  {page === "leaderboard" ? (
+                    <>
+                      <p className="page-lede">
+                        Automated live team rankings updated in real time as scores are recorded by the judging desk.
+                      </p>
+                      <LiveLeaderboard
+                        initial={data.leaderboard}
+                        tracks={data.tracks}
+                      />
+                    </>
+                  ) : page === "tracks" ? (
                     <>
                       <p className="page-lede">
                         Three real-world threats. Choose one problem statement
@@ -340,6 +357,9 @@ export default function App() {
                 <span className="mini">IET TECHSPHERE · DDUGU</span>
               </div>
               <div className="footer-links">
+                <a href="#leaderboard">
+                  Live leaderboard <ArrowUpRight size={13} />
+                </a>
                 <a href="#screen">
                   Live display <ArrowUpRight size={13} />
                 </a>

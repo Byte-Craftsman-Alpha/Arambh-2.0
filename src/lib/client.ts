@@ -109,6 +109,94 @@ export type Post = {
   created_at: string;
 };
 export type Result = { rank: number; team: string; project: string };
+export type StageMember = {
+  id: string;
+  name: string;
+  year: string;
+  serial: string;
+  isLeader?: boolean;
+  checkedIn: string | null;
+};
+export type StageTeamDetail = {
+  teamId: string;
+  teamCode: string;
+  name: string;
+  college: string;
+  track: string;
+  status: string;
+  project: string;
+  deck: string;
+  video: string;
+  teamLogo: string;
+  leader: string;
+  members: StageMember[];
+  checkedInCount: number;
+  totalMembers: number;
+  latestCheckinAt: string | null;
+  points: number | null;
+  rank: number | null;
+};
+export type StageState = {
+  currentTeamId: string;
+  nextTeamId: string;
+  stageNote: string;
+  updatedAt: string | null;
+};
+export type StageCallout = {
+  id: string;
+  kind: "team" | "participant";
+  title: string;
+  subtitle: string;
+  message: string;
+  teamId: string;
+  memberId: string;
+  memberName: string;
+  teamName: string;
+  teamCode: string;
+  track: string;
+  createdAt: string;
+};
+export type LeaderboardEntry = {
+  id: string;
+  teamName: string;
+  points: number;
+  track: string;
+  project: string;
+  teamCode: string;
+  teamId?: string;
+  rank: number;
+  tied: boolean;
+  createdAt: string;
+  updatedAt: string;
+  pointsUpdatedAt: string;
+};
+export type LeaderboardRealtimeConfig = {
+  url: string;
+  key: string;
+  channel: string;
+};
+export type LeaderboardPayload = {
+  entries: LeaderboardEntry[];
+  stage?: StageState;
+  callout?: StageCallout | null;
+  currentTeam?: StageTeamDetail | null;
+  nextTeam?: StageTeamDetail | null;
+  updatedAt: string | null;
+  revision: string;
+  realtime?: LeaderboardRealtimeConfig;
+};
+export function notifyLeaderboardUpdate(payload: LeaderboardPayload) {
+  window.dispatchEvent(new CustomEvent("aarambh-leaderboard-update", { detail: payload }));
+  try {
+    if (typeof BroadcastChannel !== "undefined") {
+      const ch = new BroadcastChannel("aarambh-leaderboard");
+      ch.postMessage(payload);
+      ch.close();
+    }
+  } catch {
+    /* Ignore BroadcastChannel unavailability. */
+  }
+}
 export type EventInfo = {
   _revision?:string;
   title: string;
@@ -136,6 +224,7 @@ export type Hub = {
   tracks: Track[];
   posts: Post[];
   results: Result[];
+  leaderboard?: LeaderboardPayload;
 };
 export type Team = {
   user_id: string;

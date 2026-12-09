@@ -1,15 +1,32 @@
 import db from "../_lib/db-client.js";
-import { cors, take, done } from "../_lib/access.js";
+import { cors, fail, take, text } from "../_lib/access.js";
 import { cached } from "../_lib/cache.js";
-import { open, readTeam } from "../_lib/vault.js";
-import { fallbackCode } from "../_lib/credentials.js";
+import { open } from "../_lib/vault.js";
+import { teamLogoBytes } from "../_lib/credentials.js";
 import { SCREEN_CHANNEL } from "../_lib/screen-broadcast.js";
 import { DEMO_ID } from "../_lib/portal-session.js";
+import { readLeaderboardDoc } from "../_lib/leaderboard.js";
+import {
+  buildLogoRevMap,
+  buildPassOwnerMap,
+  formatScreenTeam,
+} from "../_lib/screen-teams.js";
 
 export default async function handler(req, res) {
   if (cors(req, res)) return;
   try {
     if (req.method !== "GET") return res.status(405).end();
+
+    if (req.query.logo) {
+      const logoTeamId = text(req.query.logo, 64);
+      if (!logoTeamId) fail(400, "Missing team id.");
+      const logo = await teamLogoBytes(logoTeamId);
+      if (!logo) fail(404, "Team logo not found.");
+      res.setHeader("Content-Type", logo.mime);
+      res.setHeader("Cache-Control", "public, max-age=300, stale-while-revalidate=600");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      return res.send(logo.bytes);
+    }
 
     const snapshot = await cached("screen:snapshot", 4000, async () => {
       let teamsQuery = db
@@ -18,64 +35,40 @@ export default async function handler(req, res) {
         .order("created_at");
       if (DEMO_ID) teamsQuery = teamsQuery.neq("user_id", DEMO_ID);
 
-      const [eventRes, tracksRes, teamsRaw, passesRaw, resultsRes] =
-        await Promise.all([
-          db.from("ar_event").select("info").eq("id", 1).single(),
-          db.from("ar_tracks").select("*").order("id"),
-          teamsQuery.then(take),
-          db.from("ar_passes").select("owner,team_id,payload").then(take),
-          db
-            .from("ar_results")
-            .select("rank,project,team_id,ar_teams(name)")
-            .order("rank")
-            .then(take),
-        ]);
+      const [
+        eventRes,
+        tracksRes,
+        teamsRaw,
+        passesRaw,
+        logosRaw,
+        resultsRes,
+        leaderboardDoc,
+      ] = await Promise.all([
+        db.from("ar_event").select("info").eq("id", 1).single(),
+        db.from("ar_tracks").select("*").order("id"),
+        teamsQuery.then(take),
+        db.from("ar_passes").select("owner,team_id,payload").then(take),
+        db.from("ar_designs").select("id,revision").like("id", "team-logo:%").then(take),
+        db
+          .from("ar_results")
+          .select("rank,project,team_id,ar_teams(name)")
+          .order("rank")
+          .then(take),
+        readLeaderboardDoc().catch(() => ({
+          entries: [],
+          stage: { currentTeamId: "", nextTeamId: "", stageNote: "", updatedAt: null },
+          callout: null,
+          updatedAt: null,
+        })),
+      ]);
 
-      const passByOwner = new Map();
-      for (const p of passesRaw) {
-        try {
-          passByOwner.set(p.owner, open(p.payload, "pass/" + p.owner));
-        } catch {
-          // Ignore malformed pass payloads cleanly.
-        }
-      }
+      const passByOwner = buildPassOwnerMap(passesRaw);
+      const logoRevs = buildLogoRevMap(logosRaw);
 
       const teams = teamsRaw
-        .map(readTeam)
-        .map((t) => {
-          const code = t.ar_team_codes?.[0]?.code || fallbackCode(t.user_id);
-          const members = (t.members || []).map((m) => {
-            const p = m.id ? passByOwner.get(m.id) : null;
-            return {
-              id: m.id || "",
-              name: m.name,
-              year: m.year,
-              serial: p?.serial || "",
-              checkedIn: p && !p.revoked ? p.checkedIn || null : null,
-            };
-          });
-          const checkedInTimes = members
-            .map((m) => m.checkedIn)
-            .filter(Boolean)
-            .sort();
-          const checkedInCount = checkedInTimes.length;
-          const latestCheckinAt = checkedInTimes.length
-            ? checkedInTimes[checkedInTimes.length - 1]
-            : null;
-          return {
-            teamId: t.user_id,
-            teamCode: code,
-            name: t.name,
-            college: t.college,
-            track: t.ar_tracks?.title || "Open Innovation",
-            status: t.status,
-            project: (t.project || "").slice(0, 220),
-            members,
-            checkedInCount,
-            totalMembers: members.length,
-            latestCheckinAt,
-          };
-        })
+        .map((raw) =>
+          formatScreenTeam(raw, passByOwner, logoRevs, leaderboardDoc.entries),
+        )
         .sort((a, b) => a.teamCode.localeCompare(b.teamCode));
 
       const recentCheckins = [];
@@ -124,6 +117,39 @@ export default async function handler(req, res) {
         }
       });
 
+      const stage = leaderboardDoc.stage || {
+        currentTeamId: "",
+        nextTeamId: "",
+        stageNote: "",
+        updatedAt: null,
+      };
+      const pickStageTeam = (id) => {
+        if (!id) return null;
+        const found = teams.find((t) => t.teamId === id);
+        if (found) return found;
+        const entry = (leaderboardDoc.entries || []).find((e) => e.id === id);
+        if (!entry) return null;
+        return {
+          teamId: entry.teamId || entry.id,
+          teamCode: entry.teamCode || "",
+          name: entry.teamName || "",
+          college: "",
+          track: entry.track || "Leaderboard Entry",
+          status: "Ranked",
+          project: entry.project || "",
+          deck: "",
+          video: "",
+          teamLogo: "",
+          leader: "",
+          members: [],
+          checkedInCount: 0,
+          totalMembers: 0,
+          latestCheckinAt: null,
+          points: entry.points,
+          rank: entry.rank,
+        };
+      };
+
       const info = take(eventRes).info || {};
       return {
         stats: {
@@ -136,6 +162,13 @@ export default async function handler(req, res) {
         teams,
         recentCheckins: recentCheckins.slice(0, 20),
         results: podium,
+        leaderboard: leaderboardDoc.entries,
+        leaderboardUpdatedAt: leaderboardDoc.updatedAt,
+        leaderboardRevision: leaderboardDoc.revision || "",
+        stage,
+        callout: leaderboardDoc.callout || null,
+        currentTeam: pickStageTeam(stage.currentTeamId),
+        nextTeam: pickStageTeam(stage.nextTeamId),
         tracks: take(tracksRes),
         event: {
           title: info.title || "Aarambh 2.0",
