@@ -1,16 +1,16 @@
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import {
-  CheckCheck,
-  FileBadge,
-  Upload,
+  Checks as CheckCheck,
+  Certificate as FileBadge,
+  UploadSimple as Upload,
   ArrowUpRight,
-  Download,
-  Search,
-  UsersRound,
+  DownloadSimple as Download,
+  MagnifyingGlass as Search,
+  UsersThree as UsersRound,
   Copy,
-  Share2,
-  ExternalLink,
-} from "lucide-react";
+  ShareNetwork as Share2,
+  ArrowSquareOut as ExternalLink,
+} from "@phosphor-icons/react";
 import { api, downloadFile, msg, runPool } from "../lib/client";
 import type { Cert, Team } from "../lib/client";
 import { Artwork } from "./CredentialDesk";

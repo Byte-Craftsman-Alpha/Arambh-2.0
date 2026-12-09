@@ -1,26 +1,26 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ScanLine,
+  Scan as ScanLine,
   ShieldCheck,
-  Download,
+  DownloadSimple as Download,
   Camera,
-  Upload,
-  LockKeyhole,
-  RefreshCw,
-  Save,
+  UploadSimple as Upload,
+  LockKey as LockKeyhole,
+  ArrowsClockwise as RefreshCw,
+  FloppyDisk as Save,
   Palette,
-  FileBadge,
+  Certificate as FileBadge,
   Ticket,
   SlidersHorizontal,
   Check,
-  CheckCheck,
-  Search,
-  Maximize2,
-  RotateCcw,
-  UsersRound,
+  Checks as CheckCheck,
+  MagnifyingGlass as Search,
+  ArrowsOut as Maximize2,
+  ArrowCounterClockwise as RotateCcw,
+  UsersThree as UsersRound,
   Plus,
-  Trash2,
-} from "lucide-react";
+  Trash as Trash2,
+} from "@phosphor-icons/react";
 import { api, downloadFile, go, msg } from "../lib/client";
 import type { Team } from "../lib/client";
 import {

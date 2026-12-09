@@ -2,15 +2,15 @@ import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import type { PortalUser } from "../lib/client";
 import {
   Plus,
-  LogOut,
-  FileBadge,
-  Search,
+  SignOut as LogOut,
+  Certificate as FileBadge,
+  MagnifyingGlass as Search,
   ShieldCheck,
   ArrowUpRight,
-  Edit3,
-  Trash2,
-  Download,
-} from "lucide-react";
+  PencilSimple as Edit3,
+  Trash as Trash2,
+  DownloadSimple as Download,
+} from "@phosphor-icons/react";
 import { api, downloadFile, signOut, msg, file64 } from "../lib/client";
 import type { Hub, Team, Post, Cert } from "../lib/client";
 import { AuthForm, TeamForm } from "./Account";

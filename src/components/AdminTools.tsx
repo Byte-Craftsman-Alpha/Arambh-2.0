@@ -1,5 +1,5 @@
 import {useDeferredValue,useMemo,useState} from 'react';
-import {UsersRound,Plus,Edit3,Trash2,Search,Save,ChevronDown,CalendarDays,ShieldCheck,RefreshCw,ArrowRight,SlidersHorizontal} from 'lucide-react';
+import {UsersThree as UsersRound,Plus,PencilSimple as Edit3,Trash as Trash2,MagnifyingGlass as Search,FloppyDisk as Save,CaretDown as ChevronDown,CalendarBlank as CalendarDays,ShieldCheck,ArrowsClockwise as RefreshCw,ArrowRight,SlidersHorizontal} from '@phosphor-icons/react';
 import {api,msg} from '../lib/client';
 import type {Team,Hub,EventInfo} from '../lib/client';
 import {Modal,ErrorLine,Empty} from './UI';

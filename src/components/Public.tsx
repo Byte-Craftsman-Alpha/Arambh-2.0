@@ -2,23 +2,23 @@ import { useState, useEffect } from "react";
 import {
   ArrowUpRight,
   ArrowRight,
-  CalendarDays,
-  UsersRound,
+  CalendarBlank as CalendarDays,
+  UsersThree as UsersRound,
   MapPin,
   Ticket,
   BookOpen,
   Flag,
-  ExternalLink,
+  ArrowSquareOut as ExternalLink,
   ShieldCheck,
-  CheckCircle2,
+  CheckCircle as CheckCircle2,
   Trophy,
   FileText,
   Copy,
   Check,
-  Radio,
+  Broadcast as Radio,
   Hexagon,
-  Layers3,
-} from "lucide-react";
+  Stack as Layers3,
+} from "@phosphor-icons/react";
 import { api, go, msg } from "../lib/client";
 import type { Hub, Track, Post } from "../lib/client";
 import { Modal, SectionHead, External, Empty, ErrorLine } from "./UI";

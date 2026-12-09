@@ -1170,7 +1170,12 @@ input[type="radio"] {
 }
 input::placeholder,
 textarea::placeholder {
-  color: #73806e;
+  color: #8b9984;
+  font-weight: 400;
+  opacity: 1;
+}
+input:not([type="checkbox"]):not([type="radio"]) {
+  text-overflow: ellipsis;
 }
 textarea {
   resize: vertical;
@@ -1382,18 +1387,23 @@ input::file-selector-button {
 }
 .search {
   position: relative;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
   margin-bottom: 20px;
 }
 .search > svg {
   position: absolute;
-  left: 14px;
+  left: 15px;
   top: 50%;
   transform: translateY(-50%);
-  color: #899880;
+  color: #96a88c;
   pointer-events: none;
+  z-index: 1;
 }
-.search input {
-  padding-left: 40px;
+.search > input:not([type="checkbox"]):not([type="radio"]) {
+  padding-left: 44px;
+  padding-right: 14px;
   max-width: 550px;
 }
 .inline-label {

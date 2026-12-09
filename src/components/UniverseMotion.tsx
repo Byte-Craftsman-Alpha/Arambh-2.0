@@ -1,5 +1,5 @@
 import {useEffect, useRef, useSyncExternalStore} from 'react';
-import {Aperture} from 'lucide-react';
+import {Aperture} from '@phosphor-icons/react';
 import './universe-motion.css';
 
 const preference = 'aarambh-motion';

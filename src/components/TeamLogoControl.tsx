@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Image as ImageIcon, Trash2, Upload } from "lucide-react";
+import { Image as ImageIcon, Trash as Trash2, UploadSimple as Upload } from "@phosphor-icons/react";
 import { api, msg } from "../lib/client";
 import { adaptiveTeamLogo } from "../lib/credentialCanvas";
 import { ErrorLine } from "./UI";
