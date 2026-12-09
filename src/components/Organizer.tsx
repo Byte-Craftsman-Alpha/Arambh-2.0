@@ -41,6 +41,8 @@ export function Organizer({
     [note, setNote] = useState(""),
     [busy, setBusy] = useState(false),
     [query, setQuery] = useState(""),
+    [trackFilter, setTrackFilter] = useState("all"),
+    [statusFilter, setStatusFilter] = useState("all"),
     [editing, setEditing] = useState<Team | null>(null),
     [post, setPost] = useState<Post | "new" | null>(null),
     [award, setAward] = useState(false),
@@ -89,11 +91,18 @@ export function Organizer({
       setBusy(false);
     }
   };
+  const trackTitleById = useMemo(
+    () => new Map(data.tracks.map((tr) => [tr.id, tr.title])),
+    [data.tracks],
+  );
   const filtered = useMemo(() => {
     const q = deferredQuery.trim().toLowerCase();
-    if (!q) return teams;
-    return teams.filter((t) =>
-      (
+    return teams.filter((t) => {
+      if (trackFilter !== "all" && String(t.track_id) !== trackFilter) return false;
+      if (statusFilter !== "all" && t.status !== statusFilter) return false;
+      if (!q) return true;
+      const trackTitle = trackTitleById.get(t.track_id) || "";
+      return (
         t.team_code +
         " " +
         t.name +
@@ -102,12 +111,14 @@ export function Organizer({
         " " +
         t.email +
         " " +
+        trackTitle +
+        " " +
         t.members.map((m) => `${m.name} ${m.username || ""}`).join(" ")
       )
         .toLowerCase()
-        .includes(q),
-    );
-  }, [teams, deferredQuery]);
+        .includes(q);
+    });
+  }, [teams, deferredQuery, trackFilter, statusFilter, trackTitleById]);
   if (!user) return <AuthForm organizer />;
   if (loading) return <Load />;
   if (!allowed)
@@ -178,17 +189,48 @@ export function Organizer({
       )}
       {tab==='Bulk passes'?<BulkPassExport teams={teams} studio={()=>setTab('Credential studio')}/>:tab==='Pass scanner'?<PassScanner teams={teams}/>:tab==='Credential studio'?<DesignStudio onAssign={()=>setTab('Certificates')}/>:tab==='Bulk import'?<BulkImport refresh={async()=>{await Promise.all([load(),refresh()])}}/>:tab==='Participants'?<ParticipantDirectory teams={teams} data={data} refresh={load}/>:tab==='Event settings'?<EventSettings info={data.event.info} refresh={refresh}/>:tab==='Teams' ? (
         <>
-          <label className="search">
-            <Search size={16} />
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search team, participant, or captain email"
-            />
-          </label>
+          <div className="admin-filters">
+            <label className="search">
+              <Search size={16} />
+              <input
+                aria-label="Search teams"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search team, participant, track, or email"
+              />
+            </label>
+            <select
+              aria-label="Filter teams by track"
+              value={trackFilter}
+              onChange={(e) => setTrackFilter(e.target.value)}
+            >
+              <option value="all">All tracks ({teams.length})</option>
+              {data.tracks.map((tr) => (
+                <option key={tr.id} value={String(tr.id)}>
+                  {tr.title} ({teams.filter((t) => t.track_id === tr.id).length})
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Filter teams by status"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+            >
+              <option value="all">All statuses</option>
+              {["Under review", "Shortlisted", "Not shortlisted", "Completed"].map(
+                (s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ),
+              )}
+            </select>
+          </div>
           {!filtered.length && (
             <Empty title="No matching teams">
-              Create a participant in the directory to provision a team workspace.
+              {teams.length
+                ? "Try another search, track filter, or status filter."
+                : "Create a participant in the directory to provision a team workspace."}
             </Empty>
           )}
           {filtered.map((t) => (
