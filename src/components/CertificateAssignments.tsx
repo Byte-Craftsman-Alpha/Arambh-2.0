@@ -20,6 +20,7 @@ import { Empty, ErrorLine, Load, Modal } from "./UI";
 type Recipient = {
   id: string;
   teamId: string;
+  teamStatus: string;
   username: string;
   name: string;
   team: string;
@@ -27,8 +28,20 @@ type Recipient = {
 };
 const presets = {
   participation: "Certificate of Participation",
+  first_place: "Certificate of Achievement — First Place",
+  second_place: "Certificate of Achievement — Second Place",
+  third_place: "Certificate of Achievement — Third Place",
   appreciation: "Certificate of Appreciation",
   merit: "Certificate of Merit",
+};
+const BADGE_LABELS: Record<AwardKind, string> = {
+  participation: "PARTICIPATION BADGE",
+  first_place: "1ST PLACE BADGE",
+  second_place: "2ND PLACE BADGE",
+  third_place: "3RD PLACE BADGE",
+  appreciation: "APPRECIATION",
+  merit: "MERIT",
+  custom: "A4 LANDSCAPE",
 };
 type AwardKind = keyof typeof presets | "custom";
 export function AssignmentDesk({
@@ -55,7 +68,9 @@ export function AssignmentDesk({
     [note, setNote] = useState(""),
     [busy, setBusy] = useState(false);
   const [kind, setKind] = useState<AwardKind>("participation"),
-    [custom, setCustom] = useState("");
+    [custom, setCustom] = useState(""),
+    [teamFilter, setTeamFilter] = useState("all"),
+    [statusFilter, setStatusFilter] = useState("all");
   const title = kind === "custom" ? custom.trim() : presets[kind];
   const load = async () => {
     setErr("");
@@ -86,6 +101,7 @@ export function AssignmentDesk({
         .map((m) => ({
           id: m.id!,
           teamId: t.user_id,
+          teamStatus: t.status,
           username: m.username!,
           name: m.name,
           team: t.name,
@@ -99,6 +115,7 @@ export function AssignmentDesk({
           {
             id: demo.id,
             teamId: demo.workspace,
+            teamStatus: demo.status || "Shortlisted",
             username: demo.username,
             name: demo.name,
             team: demo.team,
@@ -117,11 +134,13 @@ export function AssignmentDesk({
   );
   const filtered = useMemo(() => {
     const q = deferredSearch.trim().toLowerCase();
-    if (!q) return directory;
-    return directory.filter((p) =>
-      [p.name, p.username, p.team].join(" ").toLowerCase().includes(q),
-    );
-  }, [directory, deferredSearch]);
+    return directory.filter((p) => {
+      if (teamFilter !== "all" && p.teamId !== teamFilter) return false;
+      if (statusFilter !== "all" && p.teamStatus !== statusFilter) return false;
+      if (!q) return true;
+      return [p.name, p.username, p.team].join(" ").toLowerCase().includes(q);
+    });
+  }, [directory, deferredSearch, teamFilter, statusFilter]);
   const sameAward = (id: string) =>
     assignments.get(id)?.title.trim().toLowerCase() === title.toLowerCase();
   const eligible = filtered.filter((p) => !sameAward(p.id));
@@ -229,7 +248,10 @@ export function AssignmentDesk({
                 setErr("");
               }}
             >
-              <option value="participation">Participation</option>
+              <option value="participation">Participation (Participation badge)</option>
+              <option value="first_place">1st Place Winner (Gold badge)</option>
+              <option value="second_place">2nd Place Winner (Silver badge)</option>
+              <option value="third_place">3rd Place Winner (Bronze badge)</option>
               <option value="appreciation">Appreciation</option>
               <option value="merit">Merit</option>
               <option value="custom">Custom award</option>
@@ -258,7 +280,7 @@ export function AssignmentDesk({
             <strong>{title}</strong>
           )}
         </div>
-        <span className="badge">A4 LANDSCAPE</span>
+        <span className="badge">{BADGE_LABELS[kind]}</span>
       </div>
       <div className="admin-filters">
         <label className="search">
@@ -270,6 +292,34 @@ export function AssignmentDesk({
             placeholder="Search participant, username or team"
           />
         </label>
+        <select
+          aria-label="Filter recipients by team"
+          value={teamFilter}
+          disabled={busy}
+          onChange={(e) => setTeamFilter(e.target.value)}
+        >
+          <option value="all">All teams ({teams.length})</option>
+          {teams.map((t) => (
+            <option key={t.user_id} value={t.user_id}>
+              {t.name}
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label="Filter recipients by team status"
+          value={statusFilter}
+          disabled={busy}
+          onChange={(e) => setStatusFilter(e.target.value)}
+        >
+          <option value="all">All statuses</option>
+          {["Shortlisted", "Under review", "Completed", "Not shortlisted"].map(
+            (s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ),
+          )}
+        </select>
         <button
           className="btn"
           onClick={() => {

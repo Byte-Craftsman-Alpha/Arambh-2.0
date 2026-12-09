@@ -119,7 +119,7 @@ export async function assignRecipients(req, helpers) {
   if (!grants.size)
     return { issued: 0, replaced: 0, unchanged: total, conflicts: 0 };
   // Preserve one shared copy of the actual published background. Later studio edits cannot change an issued award.
-  const jpg = await backgroundBytes("certificate", current),
+  const jpg = await backgroundBytes("certificate", { ...current, awardType }),
     asset = "editions/" + hash(jpg) + ".bin";
   const put = await db.storage
     .from(BUCKET)
@@ -131,6 +131,7 @@ export async function assignRecipients(req, helpers) {
   const edition = {
     layout: { ...current.layout, custom: !!current.asset },
     asset,
+    awardType,
     revision: current.revision,
   };
   const issuedAt = new Date().toISOString();
