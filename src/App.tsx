@@ -1,5 +1,6 @@
 import { PasswordControl } from "./components/PasswordControl";
 import { useCallback, useEffect, useState } from "react";
+import { flushSync } from "react-dom";
 import {
   ArrowUpRight,
   CaretRight,
@@ -15,6 +16,7 @@ import {
   ArrowRight,
   BookOpen,
   Monitor,
+  Compass,
   IconContext,
 } from "@phosphor-icons/react";
 import { api, go, msg } from "./lib/client";
@@ -35,7 +37,12 @@ import { Portal } from "./components/Account";
 import { Organizer } from "./components/Organizer";
 import { SmartScreen } from "./components/SmartScreen";
 import { LiveLeaderboard } from "./components/LiveLeaderboard";
-import { MotionControl, DotGridBackdrop } from "./components/UniverseMotion";
+import {
+  MotionControl,
+  DotGridBackdrop,
+  ConsoleWalkthrough,
+} from "./components/UniverseMotion";
+import { runRiftNavigation } from "./lib/motionUtils";
 const names: Record<string, string> = {
   overview: "Overview",
   leaderboard: "Leaderboard",
@@ -64,6 +71,7 @@ export default function App() {
     [menu, setMenu] = useState(false),
     [more, setMore] = useState(false),
     [brief, setBrief] = useState(false),
+    [tour, setTour] = useState(false),
     [track, setTrack] = useState<Track | null>(null);
   const refresh = useCallback(async () => {
     setErr("");
@@ -76,11 +84,16 @@ export default function App() {
   useEffect(() => {
     void refresh();
     const handle = () => {
-      setPage(route());
-      setMenu(false);
-      setMore(false);
-      setBrief(false);
-      setTrack(null);
+      runRiftNavigation(() => {
+        flushSync(() => {
+          setPage(route());
+          setMenu(false);
+          setMore(false);
+          setBrief(false);
+          setTour(false);
+          setTrack(null);
+        });
+      });
       window.scrollTo(0, 0);
     };
     window.addEventListener("hashchange", handle);
@@ -131,6 +144,17 @@ export default function App() {
       if (e.key === "Escape") {
         setMenu(false);
         setMore(false);
+        setTour(false);
+      } else if (
+        (e.key === "/" || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k")) &&
+        !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement)
+      ) {
+        const searchInput = document.querySelector<HTMLInputElement>('.search input, input[type="search"]');
+        if (searchInput) {
+          e.preventDefault();
+          searchInput.focus();
+          searchInput.select();
+        }
       }
     };
     window.addEventListener("keydown", close);
@@ -175,12 +199,14 @@ export default function App() {
                     onClick={() => setMore(false)}
                   />
                   <div className="dropdown">
+                    <div className="dropdown-group-label">LIVE EVENT</div>
                     <a href="#leaderboard"><Trophy size={15} /> Live leaderboard</a>
                     <a href="#screen"><Monitor size={15}/> Live display</a>
-                    <a href="#admin"><LockKeyhole size={15}/> Admin panel</a>
                     <a href="#results">
                       <Trophy size={15} /> Results
                     </a>
+                    <div className="dropdown-divider" />
+                    <div className="dropdown-group-label">TOOLS &amp; ACCESS</div>
                     <a href="#verify">
                       <ShieldCheck size={15} /> Verify certificate
                     </a>
@@ -192,6 +218,16 @@ export default function App() {
                     >
                       <BookOpen size={15} /> Mission brief
                     </button>
+                    <button
+                      onClick={() => {
+                        setMore(false);
+                        if (page !== "overview") go("overview");
+                        window.setTimeout(() => setTour(true), page === "overview" ? 40 : 280);
+                      }}
+                    >
+                      <Compass size={15} /> Guided walkthrough
+                    </button>
+                    <a href="#admin"><LockKeyhole size={15}/> Admin panel</a>
                   </div>
                 </>
               )}
@@ -226,6 +262,17 @@ export default function App() {
             <b>{names[page].toUpperCase()}</b>
           </span>
           <span className="system-state">
+            {data && page === "overview" && (
+              <button
+                type="button"
+                className="tour-switch"
+                onClick={() => setTour(true)}
+                title="Launch guided console walkthrough"
+              >
+                <Compass size={12} />
+                <span>TOUR</span>
+              </button>
+            )}
             <MotionControl />
             <i className="online-dot" />
             {err ? "RECONNECT REQUIRED" : data ? "SYSTEM ONLINE" : "CONNECTING"}
@@ -398,6 +445,7 @@ export default function App() {
           close={() => setTrack(null)}
         />
       )}
+      <ConsoleWalkthrough open={tour} onClose={() => setTour(false)} />
     </IconContext.Provider>
   );
 }

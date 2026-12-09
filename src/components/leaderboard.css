@@ -91,11 +91,33 @@
 
 .lb-leader-card {
   position: relative;
+  overflow: hidden;
   padding: 15px 17px;
   border-radius: 6px;
   border: 1px solid var(--line);
   background: #111712;
-  transition: border-color 0.25s, transform 0.25s;
+  transform-style: preserve-3d;
+  transition: border-color 0.25s, transform 0.34s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.24s, box-shadow 0.28s;
+}
+.lb-leader-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  transform: translateX(-115%);
+  background: linear-gradient(112deg, transparent 28%, rgba(255, 255, 255, 0.16) 50%, transparent 72%);
+  transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@media (hover: hover) and (pointer: fine) {
+  .lb-podium-strip:has(.lb-leader-card:hover) .lb-leader-card:not(:hover) {
+    opacity: 0.74;
+  }
+  .lb-leader-card:hover {
+    transform: perspective(900px) translateY(-3px);
+  }
+  .lb-leader-card:hover::before {
+    transform: translateX(115%);
+  }
 }
 
 .lb-leader-card.tone-gold {

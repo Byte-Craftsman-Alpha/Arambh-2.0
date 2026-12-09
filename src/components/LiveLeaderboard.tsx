@@ -136,6 +136,7 @@ export function LiveLeaderboard({
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
+    const compactQ = q.replace(/[\s-]+/g, "");
     return entries.filter((e) => {
       if (trackFilter !== "all" && e.track !== trackFilter) return false;
       if (!q) return true;
@@ -143,7 +144,8 @@ export function LiveLeaderboard({
         e.teamName.toLowerCase().includes(q) ||
         e.track.toLowerCase().includes(q) ||
         e.project.toLowerCase().includes(q) ||
-        e.teamCode.toLowerCase().includes(q)
+        e.teamCode.toLowerCase().includes(q) ||
+        e.teamCode.toLowerCase().replace(/[\s-]+/g, "").includes(compactQ)
       );
     });
   }, [entries, query, trackFilter]);

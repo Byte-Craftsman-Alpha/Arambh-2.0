@@ -98,12 +98,13 @@ export function Organizer({
   );
   const filtered = useMemo(() => {
     const q = deferredQuery.trim().toLowerCase();
+    const compactQ = q.replace(/[\s-]+/g, "");
     return teams.filter((t) => {
       if (trackFilter !== "all" && String(t.track_id) !== trackFilter) return false;
       if (statusFilter !== "all" && t.status !== statusFilter) return false;
       if (!q) return true;
       const trackTitle = trackTitleById.get(t.track_id) || "";
-      return (
+      const haystack = (
         t.team_code +
         " " +
         t.name +
@@ -115,9 +116,11 @@ export function Organizer({
         trackTitle +
         " " +
         t.members.map((m) => `${m.name} ${m.username || ""}`).join(" ")
-      )
-        .toLowerCase()
-        .includes(q);
+      ).toLowerCase();
+      return (
+        haystack.includes(q) ||
+        t.team_code.toLowerCase().replace(/[\s-]+/g, "").includes(compactQ)
+      );
     });
   }, [teams, deferredQuery, trackFilter, statusFilter, trackTitleById]);
   if (!user) return <AuthForm organizer />;
@@ -165,22 +168,33 @@ export function Organizer({
         </button>
         </div>
       </div>
-      <div className="tab-bar">
-        {["Participants", "Teams", "Leaderboard", "Bulk passes", "Pass scanner", "Credential studio", "Bulk import", "Event settings", "Publishing", "Results", "Certificates"].map(
-          (x) => (
-            <button
-              key={x}
-              className={tab === x ? "selected" : ""}
-              onClick={() => {
-                setTab(x);
-                setError("");
-                setNote("");
-              }}
-            >
-              {x}
-            </button>
-          ),
-        )}
+      <div className="admin-tab-clusters" role="tablist" aria-label="Organizer sections">
+        {[
+          { label: "LIVE OPS", items: ["Pass scanner", "Leaderboard", "Participants", "Teams"] },
+          { label: "CREDENTIALS", items: ["Bulk passes", "Credential studio", "Certificates"] },
+          { label: "EVENT & CONTENT", items: ["Publishing", "Results", "Bulk import", "Event settings"] },
+        ].map((group) => (
+          <div className="admin-cluster" key={group.label}>
+            <span className="admin-cluster-label">{group.label}</span>
+            <div className="admin-cluster-tabs">
+              {group.items.map((x) => (
+                <button
+                  key={x}
+                  role="tab"
+                  aria-selected={tab === x}
+                  className={tab === x ? "selected" : ""}
+                  onClick={() => {
+                    setTab(x);
+                    setError("");
+                    setNote("");
+                  }}
+                >
+                  {x}
+                </button>
+              ))}
+            </div>
+          </div>
+        ))}
       </div>
       {problem}
       {note && (

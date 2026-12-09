@@ -207,6 +207,11 @@ function ParticleMorphCanvas({
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const shockRef = useRef(0);
+  const pointerRef = useRef<{ x: number; y: number; active: boolean }>({
+    x: 0,
+    y: 0,
+    active: false,
+  });
 
   useEffect(() => {
     if (pulseKey > 0) shockRef.current = 1;
@@ -334,6 +339,17 @@ function ParticleMorphCanvas({
           pt.vy += (sy / dist) * shock * 2.4;
         }
 
+        if (pointerRef.current.active && !reduce && !paused) {
+          const px = pt.x - pointerRef.current.x;
+          const py = pt.y - pointerRef.current.y;
+          const pd = Math.hypot(px, py);
+          if (pd > 1 && pd < 110) {
+            const push = ((110 - pd) / 110) * 1.45;
+            pt.vx += (px / pd) * push;
+            pt.vy += (py / pd) * push;
+          }
+        }
+
         pt.x += pt.vx;
         pt.y += pt.vy;
 
@@ -352,10 +368,24 @@ function ParticleMorphCanvas({
       }
     };
 
+    const heroEl = canvas.parentElement;
+    const onMove = (e: PointerEvent) => {
+      if (e.pointerType !== "mouse") return;
+      const r = canvas.getBoundingClientRect();
+      pointerRef.current = { x: e.clientX - r.left, y: e.clientY - r.top, active: true };
+    };
+    const onLeave = () => {
+      pointerRef.current.active = false;
+    };
+    heroEl?.addEventListener("pointermove", onMove, { passive: true });
+    heroEl?.addEventListener("pointerleave", onLeave);
+
     raf = requestAnimationFrame(render);
     return () => {
       cancelAnimationFrame(raf);
       window.removeEventListener("resize", resize);
+      heroEl?.removeEventListener("pointermove", onMove);
+      heroEl?.removeEventListener("pointerleave", onLeave);
     };
   }, [paused]);
 
@@ -788,7 +818,7 @@ export function SmartScreen() {
                 initial={{ opacity: 0, y: -24, scale: 0.92 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: -16, scale: 0.95 }}
-                transition={{ duration: 0.42, ease: SNAPPY_EASE }}
+                transition={{ type: "spring", stiffness: 440, damping: 24 }}
               >
                 <div className="screen-toast-icon">
                   <BellRing size={20} />
@@ -866,7 +896,7 @@ export function SmartScreen() {
                 aria-pressed={chime}
               >
                 {chime ? <Volume2 size={14} /> : <VolumeX size={14} />}
-                {chime ? "Check-in chime on" : "Check-in chime off"}
+                Check-in chime ({chime ? "On" : "Off"})
               </button>
               <button
                 type="button"

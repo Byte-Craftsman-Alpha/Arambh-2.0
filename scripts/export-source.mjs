@@ -5,7 +5,7 @@ try{
  await mkdir(project);await mkdir(join(root,'artifacts'),{recursive:true});
  const entries=['api','server','scripts','src','public','supabase','package.json','package-lock.json','index.html','vite.config.ts','tsconfig.json','tsconfig.app.json','tsconfig.node.json','eslint.config.js','.gitignore','.vercelignore','.env.example','README.md','OPERATIONS.md','CREDENTIALS.md','CREDENTIAL-QA.md'];
  for(const name of entries){
-   try{await cp(join(root,name),join(project,name),{recursive:true,filter:p=>!/^\.env(?:\.|$)/.test(basename(p))||basename(p)==='.env.example'});}
+   try{await cp(join(root,name),join(project,name),{recursive:true,filter:p=>basename(p)!=='.temp'&&(!/^\.env(?:\.|$)/.test(basename(p))||basename(p)==='.env.example')});}
    catch(error){
      // Some deployment uploaders omit ignore files. Preserve safe exclusions in the handoff.
      if(error.code!=='ENOENT'||!['.gitignore','.vercelignore'].includes(name))throw error;

@@ -256,7 +256,19 @@
   padding: 22px;
   border: 1px solid #354132;
   background: #111612;
-  transition: transform 0.36s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.28s;
+  transition: transform 0.36s cubic-bezier(0.34, 1.56, 0.64, 1), border-color 0.28s;
+}
+.podium-showcase::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  transform: translateX(-115%);
+  background: linear-gradient(112deg, transparent 26%, rgba(255, 255, 255, 0.16) 50%, transparent 74%);
+  transition: transform 0.7s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.podium-showcase:hover::before {
+  transform: translateX(115%);
 }
 
 .podium-showcase:hover {

@@ -7,6 +7,9 @@ import {
   Terminal,
   Warning as TriangleAlert,
 } from "@phosphor-icons/react";
+import { KineticWords } from "./UniverseMotion";
+import { consumeZoomOrigin, motionEnabled } from "../lib/motionUtils";
+
 export function Logo() {
   return (
     <span className="brand">
@@ -27,6 +30,7 @@ export function Logo() {
     </span>
   );
 }
+
 export function Modal({
   title,
   label,
@@ -41,27 +45,75 @@ export function Modal({
   wide?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+
   const dismiss = () => {
     const el = ref.current;
     if (!el || document.documentElement.dataset.motion !== "on") return close();
     if (el.dataset.closing === "yes") return;
     el.dataset.closing = "yes";
     el.animate(
-      [{ opacity: 1, transform: "translateY(0) scale(1)" }, { opacity: 0, transform: "translateY(5px) scale(.992)" }],
-      { duration: 140, easing: "ease-out", fill: "forwards" },
-    ).finished.then(() => { if (el.isConnected) close(); }, () => {});
+      [
+        { opacity: 1, transform: "translate3d(0, 0, 0) scale(1)" },
+        { opacity: 0, transform: "translate3d(0, 8px, 0) scale(0.965)" },
+      ],
+      { duration: 150, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "forwards" },
+    ).finished.then(
+      () => {
+        if (el.isConnected) close();
+      },
+      () => {},
+    );
   };
+
   useEffect(() => {
     const dialog = ref.current;
-    const prior = document.activeElement as HTMLElement;
+    const prior = document.activeElement as HTMLElement | null;
+    const origin = consumeZoomOrigin();
     dialog?.showModal();
     document.body.style.overflow = "hidden";
+
+    // Walkthrough Zoom: expand from clicked card's origin rect into centered modal with overshoot
+    if (dialog && origin && motionEnabled()) {
+      const target = dialog.getBoundingClientRect();
+      if (target.width > 0 && target.height > 0) {
+        const dx = origin.left + origin.width / 2 - (target.left + target.width / 2);
+        const dy = origin.top + origin.height / 2 - (target.top + target.height / 2);
+        const sx = Math.max(0.32, Math.min(0.92, origin.width / target.width));
+        const sy = Math.max(0.28, Math.min(0.92, origin.height / target.height));
+        dialog.animate(
+          [
+            {
+              opacity: 0.25,
+              transform: `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`,
+              clipPath: "inset(6% 4% 6% 4% round 14px)",
+            },
+            {
+              opacity: 1,
+              transform: "translate3d(0, -3px, 0) scale(1.016, 1.016)",
+              clipPath: "inset(0 0 0 0 round 4px)",
+              offset: 0.72,
+            },
+            {
+              opacity: 1,
+              transform: "translate3d(0, 0, 0) scale(1, 1)",
+              clipPath: "inset(0 0 0 0 round 4px)",
+            },
+          ],
+          {
+            duration: 330,
+            easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+          },
+        );
+      }
+    }
+
     return () => {
       dialog?.close();
       document.body.style.overflow = "";
       prior?.focus();
     };
   }, []);
+
   return (
     <dialog
       className={"dialog " + (wide ? "wide" : "")}
@@ -100,13 +152,24 @@ export function Modal({
     </dialog>
   );
 }
+
+/** Doherty-friendly structured console skeleton shimmer instead of a blank spinner. */
 export function Load() {
   return (
-    <div className="loading">
-      <LoaderCircle className="spin" size={18} /> Connecting to event console…
+    <div className="console-skeleton" role="status" aria-live="polite">
+      <div className="loading">
+        <LoaderCircle className="spin" size={18} /> Connecting to event console…
+      </div>
+      <div className="skeleton-hero" aria-hidden="true" />
+      <div className="skeleton-grid" aria-hidden="true">
+        <span />
+        <span />
+        <span />
+      </div>
     </div>
   );
 }
+
 export function ErrorLine({ error }: { error: string }) {
   return error ? (
     <div className="error" role="alert">
@@ -115,6 +178,7 @@ export function ErrorLine({ error }: { error: string }) {
     </div>
   ) : null;
 }
+
 export function SectionHead({
   n,
   kicker,
@@ -133,12 +197,15 @@ export function SectionHead({
           <i />
           {n} / {kicker}
         </div>
-        <h2>{title}</h2>
+        <h2>
+          <KineticWords text={title} />
+        </h2>
       </div>
       {right}
     </div>
   );
 }
+
 export function External({
   href,
   children,
@@ -160,6 +227,7 @@ export function External({
     </a>
   );
 }
+
 export function Empty({
   title,
   children,

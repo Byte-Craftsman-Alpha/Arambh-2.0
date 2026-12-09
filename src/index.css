@@ -163,6 +163,8 @@ button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-height: 44px;
+  padding: 0 6px;
   height: 100%;
 }
 .desktop-nav > a.active,
@@ -194,6 +196,7 @@ button {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-height: 44px;
   border: 1px solid #464f41;
   background: #171c16;
   padding: 10px 14px;
@@ -220,14 +223,26 @@ button {
   z-index: 10;
   top: 65px;
   left: -15px;
-  min-width: 210px;
+  min-width: 224px;
   padding: 8px;
-  background: rgba(22, 28, 23, 0.92);
+  transform-origin: top left;
+  background: rgba(22, 28, 23, 0.94);
   backdrop-filter: blur(20px) saturate(160%);
   -webkit-backdrop-filter: blur(20px) saturate(160%);
   border: 1px solid var(--line);
   border-radius: 6px;
   box-shadow: 0 18px 40px #0008;
+}
+.dropdown-group-label {
+  font: 8px var(--mono);
+  letter-spacing: 1.4px;
+  color: #7d8b78;
+  padding: 6px 12px 4px;
+}
+.dropdown-divider {
+  height: 1px;
+  background: var(--line);
+  margin: 6px 8px;
 }
 .dropdown a,
 .dropdown button {
@@ -275,6 +290,21 @@ button {
   letter-spacing: 1px;
   gap: 7px;
   color: #acb5a9;
+}
+.tour-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 44px;
+  padding: 4px 10px 4px 4px;
+  border-right: 1px solid #344036;
+  font: 8px var(--mono);
+  letter-spacing: .8px;
+  color: #9bb18f;
+}
+.tour-switch:hover {
+  color: var(--lime);
 }
 .online-dot {
   display: inline-block;
@@ -581,6 +611,10 @@ button {
 }
 .section {
   margin-top: 37px;
+  scroll-margin-top: 92px;
+}
+.hero-frame {
+  scroll-margin-top: 92px;
 }
 .section-head {
   display: flex;
@@ -607,10 +641,13 @@ button {
   margin-top: 8px;
 }
 .text-link {
+  position: relative;
   font: 11px var(--mono);
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  min-height: 44px;
+  padding: 6px 4px;
   color: #c4d0bd;
 }
 .section-head .text-link {
@@ -811,6 +848,7 @@ button {
   overflow: auto;
 }
 .tab-bar button {
+  position: relative;
   font-size: 13px;
   font-weight: 500;
   letter-spacing: -0.01em;
@@ -821,10 +859,70 @@ button {
   border-bottom: 2px solid transparent;
   border-radius: 6px 6px 0 0;
 }
+.tab-bar button .tab-label {
+  position: relative;
+  z-index: 1;
+}
+.tab-liquid-pill {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-bottom: 2px solid var(--lime);
+  background: #151c12;
+  border-radius: 6px 6px 0 0;
+}
 .tab-bar button.selected {
   color: var(--lime);
+}
+.tab-bar button.selected:not(:has(.tab-liquid-pill)) {
   border-color: var(--lime);
   background: #151c12;
+}
+.admin-tab-clusters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+  padding: 12px 14px;
+  margin: 15px 0 22px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #0f1410;
+}
+.admin-cluster {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.admin-cluster-label {
+  font: 8.5px var(--mono);
+  letter-spacing: 1.4px;
+  color: #7f8e79;
+  padding-left: 4px;
+}
+.admin-cluster-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.admin-cluster-tabs button {
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: #aab4a5;
+  min-height: 44px;
+  padding: 9px 14px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+}
+.admin-cluster-tabs button:hover {
+  background: #172016;
+  color: #dce7d5;
+}
+.admin-cluster-tabs button.selected {
+  color: var(--lime);
+  border-color: #4f6844;
+  background: #172215;
 }
 .intro,
 .info-box,
@@ -847,6 +945,7 @@ button {
 .intro svg,
 .info-box svg,
 .panel-title > svg,
+.panel-title > span svg,
 .explain > svg,
 .account-bar svg {
   color: var(--lime);
@@ -1083,9 +1182,16 @@ footer {
 .account-bar button,
 .account-bar span,
 .account-bar > div {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 8px;
+}
+.footer-links a,
+.source,
+.staff-link,
+.account-bar button {
+  min-height: 44px;
 }
 .footer-base {
   border-top: 1px solid #242c24;
@@ -1449,14 +1555,38 @@ input::file-selector-button {
   color: #ffccc1;
   border-color: #6f4337;
 }
+.console-skeleton {
+  display: grid;
+  gap: 16px;
+  padding-bottom: 24px;
+}
 .loading {
-  padding: 55px 20px;
+  padding: 22px 20px 8px;
   display: flex;
   justify-content: center;
   align-items: center;
   gap: 12px;
   font: 12px var(--mono);
   color: var(--lime);
+}
+.skeleton-hero,
+.skeleton-grid span {
+  border: 1px solid #263024;
+  border-radius: 6px;
+  background: linear-gradient(100deg, #101511 25%, #1a2419 50%, #101511 75%);
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.3s ease-in-out infinite;
+}
+.skeleton-hero {
+  height: 220px;
+}
+.skeleton-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+.skeleton-grid span {
+  height: 150px;
 }
 .spin {
   animation: spin 1.7s linear infinite;
@@ -1636,6 +1766,9 @@ input::file-selector-button {
     background: #121712;
   }
   .mobile-nav a {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
     padding: 10px 12px;
     font-size: 13px;
   }
@@ -1876,8 +2009,9 @@ input::file-selector-button {
     min-height: 59px;
   }
   .portal-btn {
+    min-height: 44px;
     font-size: 10px;
-    padding: 7px 8px;
+    padding: 7px 10px;
   }
   .portal-btn svg:first-child {
     display: none;
@@ -2045,7 +2179,9 @@ input::file-selector-button {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .spin {
+  .spin,
+  .skeleton-hero,
+  .skeleton-grid span {
     animation: none;
   }
   .track-card,

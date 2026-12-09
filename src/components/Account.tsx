@@ -47,7 +47,7 @@ export function AuthForm({ organizer = false }: { organizer?: boolean }) {
             setBusy(true);
             const d = new FormData(e.currentTarget);
             try {
-              await signIn(String(d.get('username')),String(d.get('password')));
+              await signIn(String(d.get('username')).trim(),String(d.get('password')));
             } catch (x) {
               setErr(msg(x));
             } finally {
@@ -131,6 +131,13 @@ export function TeamForm({
     key: "name" | "college" | "project" | "deck" | "video",
     v: string,
   ) => setForm({ ...form, [key]: v });
+  /** Postel's Law: normalize bare domains into canonical https:// URLs on blur. */
+  const normalizeUrl = (raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed) return "";
+    if (/^https?:\/\//i.test(trimmed)) return trimmed.replace(/^http:\/\//i, "https://");
+    return "https://" + trimmed.replace(/^\/+/, "");
+  };
   return (
     <Modal
       title="Edit team dossier"
@@ -156,6 +163,12 @@ export function TeamForm({
           try {
             await api("teams", "PUT", {
               ...form,
+              name: form.name.trim(),
+              college: form.college.trim(),
+              project: form.project.trim(),
+              deck: normalizeUrl(form.deck),
+              video: normalizeUrl(form.video),
+              members: form.members.map((m) => ({ ...m, name: m.name.trim() })),
               user_id: team?.user_id,
             });
             await saved();
@@ -268,6 +281,7 @@ export function TeamForm({
                 pattern="https://.+"
                 required
                 value={form.deck}
+                onBlur={(e) => fld("deck", normalizeUrl(e.target.value))}
                 onChange={(e) => fld("deck", e.target.value)}
                 placeholder="https://…"
               />
@@ -279,6 +293,7 @@ export function TeamForm({
                 type="url"
                 pattern="https://.+"
                 value={form.video}
+                onBlur={(e) => fld("video", normalizeUrl(e.target.value))}
                 onChange={(e) => fld("video", e.target.value)}
                 placeholder="https://…"
               />

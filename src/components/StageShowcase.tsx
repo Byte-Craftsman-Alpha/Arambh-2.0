@@ -280,6 +280,23 @@ export function StageShowcase({
           clearProps: "transform",
         },
       );
+      // Exaggerated feedback: brief damped impact shake on callout icon
+      const iconEl = el.querySelector(".stage-callout-icon");
+      if (iconEl) {
+        gsap.fromTo(
+          iconEl,
+          { x: -6, rotate: -6, scale: 1.14 },
+          {
+            x: 0,
+            rotate: 0,
+            scale: 1,
+            duration: 0.44,
+            delay: 0.18,
+            ease: "elastic.out(1.2, 0.45)",
+            clearProps: "transform",
+          },
+        );
+      }
     }, el);
     return () => ctx.revert();
   }, [callout?.id, callout]);
