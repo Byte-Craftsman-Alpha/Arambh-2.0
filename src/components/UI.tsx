@@ -2,11 +2,11 @@ import { useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import {
   X,
-  LoaderCircle,
+  CircleNotch as LoaderCircle,
   ArrowUpRight,
   Terminal,
-  TriangleAlert,
-} from "lucide-react";
+  Warning as TriangleAlert,
+} from "@phosphor-icons/react";
 export function Logo() {
   return (
     <span className="brand">

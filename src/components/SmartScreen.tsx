@@ -6,27 +6,27 @@ import {
   motion,
 } from "framer-motion";
 import {
-  Activity,
-  Award,
-  BellRing,
-  CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
+  Pulse as Activity,
+  Medal as Award,
+  BellRinging as BellRing,
+  CheckCircle as CheckCircle2,
+  CaretLeft as ChevronLeft,
+  CaretRight as ChevronRight,
   Clock,
   Crown,
-  Maximize2,
-  Minimize2,
+  ArrowsOut as Maximize2,
+  ArrowsIn as Minimize2,
   Pause,
   Play,
-  Radio,
+  Broadcast as Radio,
   ShieldCheck,
-  Sparkles,
+  Sparkle as Sparkles,
   Trophy,
   UserCheck,
   Users,
-  Volume2,
-  VolumeX,
-} from "lucide-react";
+  SpeakerHigh as Volume2,
+  SpeakerSlash as VolumeX,
+} from "@phosphor-icons/react";
 import { api, msg } from "../lib/client";
 import type { LeaderboardEntry } from "../lib/client";
 import { ErrorLine, Load } from "./UI";

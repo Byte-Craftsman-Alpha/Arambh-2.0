@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Upload, Download, Check, FileSpreadsheet } from "lucide-react";
+import { UploadSimple as Upload, DownloadSimple as Download, Check, FileXls as FileSpreadsheet } from "@phosphor-icons/react";
 import { api, msg, runPool } from "../lib/client";
 import { ErrorLine } from "./UI";
 

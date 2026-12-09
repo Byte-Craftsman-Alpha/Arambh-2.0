@@ -380,10 +380,10 @@ export function scaleLayoutToSize(
     y: Math.max(0, Math.min(height - qrSize, Math.round(current.qr.y * sy))),
   };
   const baseLogo = current.logo || {
-    x: kind === "pass" ? 820 : 1454,
-    y: kind === "pass" ? 54 : 120,
-    size: kind === "pass" ? 136 : 180,
-    visible: false,
+    x: kind === "pass" ? 820 : 100,
+    y: kind === "pass" ? 54 : 530,
+    size: kind === "pass" ? 136 : 148,
+    visible: kind === "certificate",
   };
   const logoSize = Math.max(
     40,

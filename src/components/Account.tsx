@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import {
   ArrowRight,
-  LogOut,
-  LockKeyhole,
-  UsersRound,
+  SignOut as LogOut,
+  LockKey as LockKeyhole,
+  UsersThree as UsersRound,
   ShieldCheck,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import { signIn, signOut, api, msg, go } from "../lib/client";
 import type { Hub, Team, PortalUser } from "../lib/client";
 import { Modal, ErrorLine, Load, External } from "./UI";

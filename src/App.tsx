@@ -2,20 +2,21 @@ import { PasswordControl } from "./components/PasswordControl";
 import { useCallback, useEffect, useState } from "react";
 import {
   ArrowUpRight,
-  ChevronRight,
-  ChevronDown,
-  Menu,
+  CaretRight,
+  CaretDown,
+  List as Menu,
   X,
   Terminal,
-  LockKeyhole,
+  LockKey as LockKeyhole,
   ShieldCheck,
   Trophy,
-  Satellite,
+  Broadcast as Satellite,
   Command,
   ArrowRight,
   BookOpen,
   Monitor,
-} from "lucide-react";
+  IconContext,
+} from "@phosphor-icons/react";
 import { api, go, msg } from "./lib/client";
 import type { Hub, Track, PortalUser } from "./lib/client";
 import { Logo, Load, ErrorLine, SectionHead } from "./components/UI";
@@ -149,7 +150,7 @@ export default function App() {
     </a>
   );
   return (
-    <>
+    <IconContext.Provider value={{ weight: "regular" }}>
       {data && !["portal", "organizer", "scanner", "verify"].includes(page) && <DotGridBackdrop />}
       <header className="topbar">
         <div className="nav-inner">
@@ -164,7 +165,7 @@ export default function App() {
                 className={["leaderboard", "results", "verify", "screen"].includes(page) ? "active" : ""}
                 onClick={() => setMore(!more)}
               >
-                More <ChevronDown size={12} />
+                More <CaretDown size={12} />
               </button>
               {more && (
                 <>
@@ -221,7 +222,7 @@ export default function App() {
       <main className={"shell" + (page === "screen" ? " screen-shell" : "")}>
         <div className="console-line">
           <span>
-            <Command size={12} /> EVENT CONSOLE <ChevronRight size={10} />{" "}
+            <Command size={12} /> EVENT CONSOLE <CaretRight size={10} />{" "}
             <b>{names[page].toUpperCase()}</b>
           </span>
           <span className="system-state">
@@ -397,6 +398,6 @@ export default function App() {
           close={() => setTrack(null)}
         />
       )}
-    </>
+    </IconContext.Provider>
   );
 }
