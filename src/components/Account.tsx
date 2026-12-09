@@ -99,16 +99,23 @@ export function TeamForm({
   close,
   saved,
   staff = false,
+  individual = false,
 }: {
   data: Hub;
   team: Team;
   close: () => void;
   saved: () => Promise<void>;
   staff?: boolean;
+  individual?: boolean;
 }) {
   const [step, setStep] = useState(0),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
+  const rosterManaged = !staff && individual;
+  const steps = rosterManaged ? ["Team", "Proposal"] : ["Team", "Participants", "Proposal"];
+  const lastStep = steps.length - 1;
+  const isProposalStep = step === lastStep;
+  const isParticipantsStep = !rosterManaged && step === 1;
   const [form, setForm] = useState({
     name: team?.name || "",
     college: team?.college || "",
@@ -141,11 +148,11 @@ export function TeamForm({
   return (
     <Modal
       title="Edit team dossier"
-      label={"TEAM MANAGEMENT // STEP " + (step + 1) + " OF 3"}
+      label={"TEAM MANAGEMENT // STEP " + (step + 1) + " OF " + steps.length}
       close={close}
     >
       <div className="step-tabs">
-        {["Team", "Participants", "Proposal"].map((v, i) => (
+        {steps.map((v, i) => (
           <span key={v} className={i === step ? "active" : ""}>
             0{i + 1} {v}
           </span>
@@ -154,7 +161,7 @@ export function TeamForm({
       <form
         onSubmit={async (e) => {
           e.preventDefault();
-          if (step < 2) {
+          if (step < lastStep) {
             setStep(step + 1);
             return;
           }
@@ -168,7 +175,9 @@ export function TeamForm({
               project: form.project.trim(),
               deck: normalizeUrl(form.deck),
               video: normalizeUrl(form.video),
-              members: form.members.map((m) => ({ ...m, name: m.name.trim() })),
+              ...(rosterManaged
+                ? {}
+                : { members: form.members.map((m) => ({ ...m, name: m.name.trim() })) }),
               user_id: team?.user_id,
             });
             await saved();
@@ -216,8 +225,13 @@ export function TeamForm({
                 ))}
               </select>
             </label>
+            {rosterManaged && (
+              <p className="small muted">
+                Squad members are managed by the event administrator.
+              </p>
+            )}
           </>
-        ) : step === 1 ? (
+        ) : isParticipantsStep ? (
           <>
             <p>
               Enter all five BTech students. The first participant is the team
@@ -364,7 +378,7 @@ export function TeamForm({
             </button>
           )}
           <button className="btn primary" disabled={busy}>
-            {busy ? "Saving…" : step === 2 ? "Save team dossier" : "Continue"}{" "}
+            {busy ? "Saving…" : isProposalStep ? "Save team dossier" : "Continue"}{" "}
             <ArrowRight size={15} />
           </button>
         </div>
@@ -399,7 +413,11 @@ export function Portal({ data, user }: { data: Hub; user: PortalUser | null }) {
   if (loading) return <Load />;
   const t = teams[0];
   const isLeader = !user.demo && Boolean(t && (t.is_leader ?? !user.individual));
-  const canModifyTeam = isLeader && Boolean(t?.can_modify);
+  const canModifyTeam = !user.demo && Boolean(t?.can_modify);
+  const editLockReason =
+    t?.edit_scope === "leader" && !isLeader && t?.team_unlocked !== false
+      ? "Only team leader can edit"
+      : "Editing locked by organizer";
   return (
     <>
       <div className="account-bar">
@@ -467,16 +485,16 @@ export function Portal({ data, user }: { data: Hub; user: PortalUser | null }) {
                     </div>
                   ))}
                 </div>
-                {!user.demo && (isLeader || Boolean(t.team_logo)) && (
+                {!user.demo && (canModifyTeam || isLeader || Boolean(t.team_logo)) && (
                   <TeamLogoControl
                     teamId={t.user_id}
                     teamName={t.name}
                     logoUrl={t.team_logo}
                     canEdit={canModifyTeam}
                     lockNote={
-                      isLeader
-                        ? "Team detail modification is not enabled by the organizer."
-                        : "Only the team leader can change the team logo."
+                      t.edit_scope === "leader" && !isLeader && t.team_unlocked !== false
+                        ? "Only the team leader can change the team logo."
+                        : "Team detail modification is locked by the organizer."
                     }
                     onUpdated={(nextLogo) => {
                       setTeams((prev) =>
@@ -490,13 +508,13 @@ export function Portal({ data, user }: { data: Hub; user: PortalUser | null }) {
                   />
                 )}
                 <div className="actions">
-                  {!user.demo && !user.individual && t.can_edit !== false && (
+                  {!user.demo && canModifyTeam && (
                     <button className="btn primary" onClick={() => setEdit(true)}>
                       Edit dossier
                     </button>
                   )}
-                  {!user.demo && !user.individual && t.can_edit === false && (
-                    <span className="badge">Editing locked by organizer</span>
+                  {!user.demo && !canModifyTeam && (
+                    <span className="badge">{editLockReason}</span>
                   )}
                   {t.deck&&<External href={t.deck}>Presentation</External>}
                   {t.video && <External href={t.video}>Concept video</External>}
@@ -523,6 +541,7 @@ export function Portal({ data, user }: { data: Hub; user: PortalUser | null }) {
         <TeamForm
           data={data}
           team={t}
+          individual={user.individual}
           saved={load}
           close={() => setEdit(false)}
         />

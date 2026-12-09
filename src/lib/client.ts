@@ -226,6 +226,7 @@ export type Hub = {
   results: Result[];
   leaderboard?: LeaderboardPayload;
 };
+export type TeamEditScope = "none" | "leader" | "all";
 export type Team = {
   user_id: string;
   team_code: string;
@@ -238,8 +239,10 @@ export type Team = {
   video: string;
   status: string;
   can_edit?: boolean | null;
+  team_unlocked?: boolean;
   can_modify?: boolean;
   is_leader?: boolean;
+  edit_scope?: TeamEditScope;
   team_logo?: string;
   members: { name: string; year: string; id?:string;username?:string }[];
 };
