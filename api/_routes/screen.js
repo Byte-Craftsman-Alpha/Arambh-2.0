@@ -3,10 +3,12 @@ import { cors, fail, take, text } from "../_lib/access.js";
 import { cached } from "../_lib/cache.js";
 import { open } from "../_lib/vault.js";
 import { teamLogoBytes } from "../_lib/credentials.js";
+import { signedDeckDownloadUrl } from "../_lib/presentations.js";
 import { SCREEN_CHANNEL } from "../_lib/screen-broadcast.js";
 import { DEMO_ID } from "../_lib/portal-session.js";
 import { readLeaderboardDoc } from "../_lib/leaderboard.js";
 import {
+  buildDeckRevMap,
   buildLogoRevMap,
   buildPassOwnerMap,
   formatScreenTeam,
@@ -28,6 +30,13 @@ export default async function handler(req, res) {
       return res.send(logo.bytes);
     }
 
+    if (req.query.deck) {
+      const deckTeamId = text(req.query.deck, 64);
+      if (!deckTeamId) fail(400, "Missing team id.");
+      const signedUrl = await signedDeckDownloadUrl(deckTeamId);
+      return res.redirect(302, signedUrl);
+    }
+
     const snapshot = await cached("screen:snapshot", 4000, async () => {
       let teamsQuery = db
         .from("ar_teams")
@@ -41,6 +50,7 @@ export default async function handler(req, res) {
         teamsRaw,
         passesRaw,
         logosRaw,
+        decksRaw,
         resultsRes,
         leaderboardDoc,
       ] = await Promise.all([
@@ -49,6 +59,7 @@ export default async function handler(req, res) {
         teamsQuery.then(take),
         db.from("ar_passes").select("owner,team_id,payload").then(take),
         db.from("ar_designs").select("id,revision").like("id", "team-logo:%").then(take),
+        db.from("ar_designs").select("id,revision").like("id", "deck-file:%").then(take),
         db
           .from("ar_results")
           .select("rank,project,team_id,ar_teams(name)")
@@ -64,10 +75,11 @@ export default async function handler(req, res) {
 
       const passByOwner = buildPassOwnerMap(passesRaw);
       const logoRevs = buildLogoRevMap(logosRaw);
+      const deckRevs = buildDeckRevMap(decksRaw);
 
       const teams = teamsRaw
         .map((raw) =>
-          formatScreenTeam(raw, passByOwner, logoRevs, leaderboardDoc.entries),
+          formatScreenTeam(raw, passByOwner, logoRevs, leaderboardDoc.entries, deckRevs),
         )
         .sort((a, b) => a.teamCode.localeCompare(b.teamCode));
 

@@ -227,6 +227,13 @@ export type Hub = {
   leaderboard?: LeaderboardPayload;
 };
 export type TeamEditScope = "none" | "leader" | "all";
+export type DeckFile = {
+  filename: string;
+  size: number;
+  mime: string;
+  url: string;
+  updatedAt?: string;
+};
 export type Team = {
   user_id: string;
   team_code: string;
@@ -236,6 +243,7 @@ export type Team = {
   track_id: number;
   project: string;
   deck: string;
+  deck_file?: DeckFile | null;
   video: string;
   status: string;
   can_edit?: boolean | null;

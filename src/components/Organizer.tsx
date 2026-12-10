@@ -21,6 +21,7 @@ import {BulkImport} from './BulkImport';
 import {BulkPassExport} from './BulkPassExport';
 import {AssignmentDesk} from './CertificateAssignments';
 import {TeamLogoControl} from './TeamLogoControl';
+import {TeamDeckControl} from './TeamDeckControl';
 import {LeaderboardAdmin} from './LeaderboardAdmin';
 import { LockKey as LockKeyhole, LockKeyOpen, UsersThree, Crown } from "@phosphor-icons/react";
 export function Organizer({
@@ -399,6 +400,20 @@ export function Organizer({
                       x.user_id === t.user_id
                         ? { ...x, team_logo: nextLogo }
                         : x,
+                    ),
+                  );
+                }}
+              />
+              <TeamDeckControl
+                teamId={t.user_id}
+                teamName={t.name}
+                deckUrl={t.deck}
+                deckFile={t.deck_file}
+                canEdit
+                onUpdated={(patch) => {
+                  setTeams((prev) =>
+                    prev.map((x) =>
+                      x.user_id === t.user_id ? { ...x, ...patch } : x,
                     ),
                   );
                 }}

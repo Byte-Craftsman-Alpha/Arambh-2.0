@@ -12,9 +12,19 @@ import {
   saveTeamLogo,
   deleteTeamLogo,
 } from '../_lib/credentials.js';
+import {
+  formatDeckMeta,
+  openDeckPayload,
+  teamDeckMeta,
+  createDeckUploadUrl,
+  commitTeamDeck,
+  deleteTeamDeck,
+  signedDeckDownloadUrl,
+} from "../_lib/presentations.js";
 
 const TEAM_EDIT_POLICY_ID = "policy:team-edit";
 const VALID_EDIT_SCOPES = new Set(["none", "leader", "all"]);
+const DECK_ACTIONS = new Set(["deck_upload_url", "deck_commit", "deck_link", "deck_remove"]);
 
 async function getTeamEditScope() {
   const row = take(
@@ -33,6 +43,19 @@ async function getTeamEditScope() {
   }
 }
 
+function assertCanModifyTeam({ staff, individual, userId, members, canEdit, deadlineIso, editScope, actionLabel = "edit team details" }) {
+  if (staff) return;
+  const isLeader = !individual || members[0]?.id === userId;
+  if (editScope === "none")
+    fail(403, `Team detail modification is disabled by the organizer.`);
+  if (editScope === "leader" && !isLeader)
+    fail(403, `Only the team leader can ${actionLabel}.`);
+  if (canEdit === false)
+    fail(403, "Editing is currently locked for your team. Contact the organizer.");
+  if (canEdit !== true && Date.now() > Date.parse(deadlineIso || ""))
+    fail(403, "Team detail modification has not been enabled by the organizer.");
+}
+
 export default async function handler(req, res) {
   if (cors(req, res)) return;
   try {
@@ -41,7 +64,7 @@ export default async function handler(req, res) {
     if (
       req.method !== "GET" &&
       a.individual &&
-      !(req.method === "PUT" && (!b.action || b.action === "logo"))
+      !(req.method === "PUT" && (!b.action || b.action === "logo" || DECK_ACTIONS.has(b.action)))
     )
       fail(403, "Changes to assigned participant records require an administrator.");
     if(!a.staff && ((req.query.user_id && req.query.user_id!==a.teamId) || (req.query.team_id && req.query.team_id!==a.teamId) || (b.user_id && b.user_id!==a.teamId)))
@@ -56,6 +79,11 @@ export default async function handler(req, res) {
       res.setHeader("X-Content-Type-Options", "nosniff");
       return res.send(logo.bytes);
     }
+    if (req.method === "GET" && req.query.deck === "1") {
+      const deckTeamId = a.staff && req.query.team_id ? String(req.query.team_id) : a.teamId;
+      const signedUrl = await signedDeckDownloadUrl(deckTeamId);
+      return res.redirect(302, signedUrl);
+    }
     if (req.method === "GET") {
       if (req.query.all === "1" && !a.staff)
         fail(403, "Organizer clearance required.");
@@ -68,15 +96,28 @@ export default async function handler(req, res) {
       const logoQuery = req.query.all === "1"
         ? db.from("ar_designs").select("id,revision").like("id", "team-logo:%")
         : db.from("ar_designs").select("id,revision").eq("id", teamLogoKey(a.teamId));
-      const [teamsRows, logosRows, evRow, editScope] = await Promise.all([
+      const deckQuery = req.query.all === "1"
+        ? db.from("ar_designs").select("id,revision,payload").like("id", "deck-file:%")
+        : db.from("ar_designs").select("id,revision,payload").eq("id", "deck-file:" + a.teamId);
+      const [teamsRows, logosRows, decksRows, evRow, editScope] = await Promise.all([
         q.then(take),
         logoQuery.then(take),
+        deckQuery.then(take),
         db.from("ar_event").select("info").eq("id", 1).maybeSingle().then(take),
         getTeamEditScope(),
       ]);
       const logoRevs = new Map(
         (logosRows || []).map((r) => [r.id.slice("team-logo:".length), r.revision]),
       );
+      const deckFiles = new Map();
+      for (const r of decksRows || []) {
+        const tid = String(r.id || "").slice("deck-file:".length);
+        const parsed = openDeckPayload(tid, r.payload);
+        if (parsed) {
+          const formatted = formatDeckMeta(tid, { ...parsed, revision: parsed.revision || r.revision });
+          if (formatted) deckFiles.set(tid, formatted);
+        }
+      }
       const deadlineMs = Date.parse(evRow?.info?.deadline || "");
       const beforeDeadline = Number.isFinite(deadlineMs) && Date.now() <= deadlineMs;
       const teams=teamsRows.map(readTeam).map(t=>{
@@ -89,6 +130,7 @@ export default async function handler(req, res) {
           ...t,
           team_code:t.ar_team_codes?.[0]?.code||fallbackCode(t.user_id),
           team_logo:rev?teamLogoUrl(t.user_id,rev):"",
+          deck_file:deckFiles.get(t.user_id)||null,
           is_leader:isLeader,
           team_unlocked:teamUnlocked,
           can_modify:canModify,
@@ -143,6 +185,7 @@ export default async function handler(req, res) {
       const files=certs.map(c=>open(c.path,'certificate/'+c.id+'/file'));
       for(const bucket of ['aarambh-certificates','aarambh-secure-files']){const paths=files.filter(f=>f.path&&(f.secure?'aarambh-secure-files':'aarambh-certificates')===bucket).map(f=>f.path);if(paths.length)take(await db.storage.from(bucket).remove(paths));}
       await deleteTeamLogo(target);
+      await deleteTeamDeck(target);
       take(await db.from("ar_teams").delete().eq("user_id", target));
       invalidate("team:" + target);
       invalidatePrefix("scanner:");
@@ -155,23 +198,69 @@ export default async function handler(req, res) {
         getTeamEditScope(),
       ]);
       if (!original) fail(404, "Team not found.");
-      if (!a.staff) {
-        const members = readTeam(original).members;
-        const isLeader = !a.individual || members[0]?.id === a.user.id;
-        if (editScope === "none")
-          fail(403, "Team detail modification is disabled by the organizer.");
-        if (editScope === "leader" && !isLeader)
-          fail(403, "Only the team leader can configure the team logo.");
-        if (original.can_edit === false)
-          fail(403, "Team detail modification is locked by the organizer.");
-        if (
-          original.can_edit !== true &&
-          Date.now() > Date.parse(event.info.deadline)
-        )
-          fail(403, "Team detail modification has not been enabled by the organizer.");
-      }
+      assertCanModifyTeam({
+        staff: a.staff,
+        individual: a.individual,
+        userId: a.user.id,
+        members: readTeam(original).members,
+        canEdit: original.can_edit,
+        deadlineIso: event.info.deadline,
+        editScope,
+        actionLabel: "configure the team logo",
+      });
       const saved = await saveTeamLogo(target, b);
       return res.json({ ok: true, team_logo: saved.logo });
+    }
+    if (req.method === "PUT" && DECK_ACTIONS.has(b.action)) {
+      const [event, original, editScope] = await Promise.all([
+        db.from("ar_event").select("info").eq("id", 1).single().then(take),
+        db.from("ar_teams").select("user_id,members,can_edit").eq("user_id", target).maybeSingle().then(take),
+        getTeamEditScope(),
+      ]);
+      if (!original) fail(404, "Team not found.");
+      assertCanModifyTeam({
+        staff: a.staff,
+        individual: a.individual,
+        userId: a.user.id,
+        members: readTeam(original).members,
+        canEdit: original.can_edit,
+        deadlineIso: event.info.deadline,
+        editScope,
+        actionLabel: "update the team presentation",
+      });
+      if (b.action === "deck_upload_url") {
+        return res.json(await createDeckUploadUrl(target, b));
+      }
+      if (b.action === "deck_commit") {
+        const deckFile = await commitTeamDeck(target, b);
+        return res.json({ ok: true, deck_file: deckFile });
+      }
+      if (b.action === "deck_link") {
+        const rawDeck = typeof b.deck === "string" ? b.deck.trim() : "";
+        const deckUrl = rawDeck ? link(rawDeck) : "";
+        if (rawDeck && !deckUrl) {
+          fail(400, "Use a valid HTTPS presentation link.");
+        }
+        if (!deckUrl && !(await teamDeckMeta(target))) {
+          fail(400, "Provide an HTTPS presentation link or upload a PPT/PDF file.");
+        }
+        take(
+          await db
+            .from("ar_teams")
+            .update(storeTeam({ deck: deckUrl }, target))
+            .eq("user_id", target)
+            .select("user_id")
+            .single(),
+        );
+        invalidate("team:" + target);
+        invalidate("screen:snapshot");
+        invalidatePrefix("scanner:");
+        return res.json({ ok: true, deck: deckUrl });
+      }
+      if (b.action === "deck_remove") {
+        await deleteTeamDeck(target);
+        return res.json({ ok: true });
+      }
     }
     if (req.method === "PUT" && b.action === "permission") {
       if (!a.staff) fail(403, "Organizer clearance required.");
@@ -221,41 +310,37 @@ export default async function handler(req, res) {
       return res.json(saved);
     }
     if (req.method!=="PUT") return res.status(405).end();
-    const [event, original, editScope] = await Promise.all([
+    const [event, original, editScope, existingDeckFile] = await Promise.all([
       db.from("ar_event").select("info").eq("id", 1).single().then(take),
       db.from("ar_teams").select("user_id,members,can_edit").eq("user_id", target).single().then(take),
       getTeamEditScope(),
+      teamDeckMeta(target),
     ]);
     const previous=readTeam(original).members;
-    const isLeader = !a.individual || previous[0]?.id === a.user.id;
-    if (!a.staff) {
-      if (editScope === "none")
-        fail(403, "Team detail editing is disabled by the organizer.");
-      if (editScope === "leader" && !isLeader)
-        fail(403, "Only the team leader can edit team details.");
-      if (original.can_edit === false)
-        fail(
-          403,
-          "Editing is currently locked for your team. Contact the organizer.",
-        );
-      if (
-        original.can_edit !== true &&
-        Date.now() > Date.parse(event.info.deadline)
-      )
-        fail(
-          400,
-          "Registration has closed. Contact the organizer for roster changes.",
-        );
-    }
+    assertCanModifyTeam({
+      staff: a.staff,
+      individual: a.individual,
+      userId: a.user.id,
+      members: previous,
+      canEdit: original.can_edit,
+      deadlineIso: event.info.deadline,
+      editScope,
+      actionLabel: "edit team details",
+    });
+    const rawDeck = typeof b.deck === "string" ? b.deck.trim() : "";
+    const deckUrl = rawDeck ? link(rawDeck) : "";
+    if (rawDeck && !deckUrl)
+      fail(400, "Use a valid HTTPS presentation link.");
+    if (!deckUrl && !existingDeckFile)
+      fail(400, "Upload a PPT/PDF presentation or provide an HTTPS presentation link.");
     if (
       !text(b.name) ||
       !text(b.college) ||
-      !link(b.deck) ||
       !text(b.project, 3000)
     )
       fail(
         400,
-        "Team name, institution, proposal and an HTTPS presentation link are required.",
+        "Team name, institution, and project proposal are required.",
       );
     const preserveMembers = !a.staff && a.individual;
     if (!preserveMembers) {
@@ -295,7 +380,7 @@ export default async function handler(req, res) {
             name: text(m.name, 100),
             year: m.year,
           })),
-      deck: link(b.deck),
+      deck: deckUrl,
       video: link(b.video),
       status: a.staff && b.status && ["Under review","Shortlisted","Not shortlisted","Completed"].includes(b.status) ? b.status : "Under review",
       ...(canEdit !== undefined ? { can_edit: canEdit } : {}),

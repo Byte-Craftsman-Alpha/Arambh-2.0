@@ -2,6 +2,7 @@ import db from "./db-client.js";
 import { take } from "./access.js";
 import { open, readTeam } from "./vault.js";
 import { fallbackCode, teamLogoKey } from "./credentials.js";
+import { publicTeamDeckUrl } from "./presentations.js";
 import { DEMO_ID } from "./portal-session.js";
 
 export function publicTeamLogoUrl(teamId, revision) {
@@ -30,7 +31,16 @@ export function buildLogoRevMap(logoRows) {
   );
 }
 
-export function formatScreenTeam(rawTeam, passByOwner, logoRevs, entries = []) {
+export function buildDeckRevMap(deckRows) {
+  return new Map(
+    (deckRows || []).map((r) => [
+      String(r.id || "").slice("deck-file:".length),
+      r.revision || "",
+    ]),
+  );
+}
+
+export function formatScreenTeam(rawTeam, passByOwner, logoRevs, entries = [], deckRevs = new Map()) {
   const t = readTeam(rawTeam);
   const code = t.ar_team_codes?.[0]?.code || fallbackCode(t.user_id);
   const members = (t.members || []).map((m, idx) => {
@@ -53,6 +63,7 @@ export function formatScreenTeam(rawTeam, passByOwner, logoRevs, entries = []) {
     ? checkedInTimes[checkedInTimes.length - 1]
     : null;
   const rev = logoRevs.get(t.user_id) || "";
+  const deckRev = deckRevs.get(t.user_id) || "";
   const lb = (entries || []).find(
     (e) =>
       (e.teamCode && e.teamCode.toUpperCase() === code.toUpperCase()) ||
@@ -67,7 +78,7 @@ export function formatScreenTeam(rawTeam, passByOwner, logoRevs, entries = []) {
     track: t.ar_tracks?.title || "Open Innovation",
     status: t.status || "",
     project: t.project || "",
-    deck: t.deck || "",
+    deck: t.deck || publicTeamDeckUrl(t.user_id, deckRev),
     video: t.video || "",
     teamLogo: publicTeamLogoUrl(t.user_id, rev),
     leader: members[0]?.name || "",

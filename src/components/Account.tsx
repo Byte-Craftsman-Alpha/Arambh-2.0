@@ -7,11 +7,17 @@ import {
   ShieldCheck,
 } from "@phosphor-icons/react";
 import { signIn, signOut, api, msg, go } from "../lib/client";
-import type { Hub, Team, PortalUser } from "../lib/client";
+import type { Hub, Team, PortalUser, DeckFile } from "../lib/client";
 import { Modal, ErrorLine, Load, External } from "./UI";
 import {ParticipantPass} from './CredentialDesk';
 import {CertificateWallet} from './CertificateAssignments';
 import {TeamLogoControl} from './TeamLogoControl';
+import {TeamDeckControl} from './TeamDeckControl';
+import {
+  formatDeckBytes,
+  normalizeHttpsUrl,
+  uploadPresentationFile,
+} from "../lib/presentationUpload";
 export function AuthForm({ organizer = false }: { organizer?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -110,6 +116,8 @@ export function TeamForm({
 }) {
   const [step, setStep] = useState(0),
     [busy, setBusy] = useState(false),
+    [uploadPct, setUploadPct] = useState<number | null>(null),
+    [deckFile, setDeckFile] = useState<DeckFile | null>(team?.deck_file || null),
     [error, setError] = useState("");
   const rosterManaged = !staff && individual;
   const steps = rosterManaged ? ["Team", "Proposal"] : ["Team", "Participants", "Proposal"];
@@ -138,13 +146,7 @@ export function TeamForm({
     key: "name" | "college" | "project" | "deck" | "video",
     v: string,
   ) => setForm({ ...form, [key]: v });
-  /** Postel's Law: normalize bare domains into canonical https:// URLs on blur. */
-  const normalizeUrl = (raw: string) => {
-    const trimmed = raw.trim();
-    if (!trimmed) return "";
-    if (/^https?:\/\//i.test(trimmed)) return trimmed.replace(/^http:\/\//i, "https://");
-    return "https://" + trimmed.replace(/^\/+/, "");
-  };
+  const normalizeUrl = normalizeHttpsUrl;
   return (
     <Modal
       title="Edit team dossier"
@@ -288,18 +290,62 @@ export function TeamForm({
                 placeholder="What will you build, and who will it help?"
               />
             </label>
+            <div className="deck-inline-upload">
+              <div className="deck-inline-upload-row">
+                <div>
+                  <span className="mini">UPLOAD PRESENTATION FILE (MAX 100 MB · PPT, PPTX, PDF)</span>
+                  <small className="muted">
+                    {deckFile
+                      ? `${deckFile.filename} (${formatDeckBytes(deckFile.size)})`
+                      : "Optional if providing a presentation link below."}
+                  </small>
+                </div>
+                <label className="btn upload-control">
+                  {uploadPct !== null
+                    ? `Uploading ${uploadPct}%`
+                    : deckFile
+                      ? "Change PPT / PDF"
+                      : "Upload PPT / PDF"}
+                  <input
+                    type="file"
+                    accept=".ppt,.pptx,.pdf,application/pdf,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation"
+                    disabled={busy || uploadPct !== null}
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = "";
+                      if (!file) return;
+                      setError("");
+                      setUploadPct(0);
+                      try {
+                        const uploaded = await uploadPresentationFile(team.user_id, file, setUploadPct);
+                        setDeckFile(uploaded);
+                      } catch (err) {
+                        setError(msg(err));
+                      } finally {
+                        setUploadPct(null);
+                      }
+                    }}
+                  />
+                </label>
+              </div>
+              {uploadPct !== null && (
+                <div className="deck-progress" role="progressbar" aria-valuenow={uploadPct} aria-valuemin={0} aria-valuemax={100}>
+                  <span style={{ width: `${uploadPct}%` }} />
+                </div>
+              )}
+            </div>
             <label>
-              Presentation link
+              Presentation link {deckFile ? <small>OPTIONAL WITH FILE</small> : null}
               <input
                 type="url"
                 pattern="https://.+"
-                required
+                required={!deckFile}
                 value={form.deck}
                 onBlur={(e) => fld("deck", normalizeUrl(e.target.value))}
                 onChange={(e) => fld("deck", e.target.value)}
                 placeholder="https://…"
               />
-              <small>Share a viewable PPT or PDF with up to five slides.</small>
+              <small>Share a viewable PPT/PDF link (or upload a PPT/PDF file above).</small>
             </label>
             <label>
               Concept video link <small>OPTIONAL</small>
@@ -507,6 +553,27 @@ export function Portal({ data, user }: { data: Hub; user: PortalUser | null }) {
                     }}
                   />
                 )}
+                {!user.demo && (
+                  <TeamDeckControl
+                    teamId={t.user_id}
+                    teamName={t.name}
+                    deckUrl={t.deck}
+                    deckFile={t.deck_file}
+                    canEdit={canModifyTeam}
+                    lockNote={
+                      t.edit_scope === "leader" && !isLeader && t.team_unlocked !== false
+                        ? "Only the team leader can upload or change the presentation."
+                        : "Presentation upload and modification are locked by the organizer."
+                    }
+                    onUpdated={(patch) => {
+                      setTeams((prev) =>
+                        prev.map((x) =>
+                          x.user_id === t.user_id ? { ...x, ...patch } : x,
+                        ),
+                      );
+                    }}
+                  />
+                )}
                 <div className="actions">
                   {!user.demo && canModifyTeam && (
                     <button className="btn primary" onClick={() => setEdit(true)}>
@@ -516,7 +583,8 @@ export function Portal({ data, user }: { data: Hub; user: PortalUser | null }) {
                   {!user.demo && !canModifyTeam && (
                     <span className="badge">{editLockReason}</span>
                   )}
-                  {t.deck&&<External href={t.deck}>Presentation</External>}
+                  {t.deck&&<External href={t.deck}>Presentation link</External>}
+                  {t.deck_file&&<External href={t.deck_file.url}>Uploaded PPT / PDF</External>}
                   {t.video && <External href={t.video}>Concept video</External>}
                   {!user.demo&&!user.individual&&<button
                     className="text-link muted"
