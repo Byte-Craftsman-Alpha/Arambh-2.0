@@ -380,8 +380,8 @@ export function Organizer({
                     <b>{data.tracks.find((x) => x.id === t.track_id)?.title}</b>{" "}
                     — {t.project||'No proposal submitted.'}
                   </p>
-                  {t.deck&&<a
-                    href={t.deck}
+                  {(t.deck_file?.url || t.deck)&&<a
+                    href={t.deck_file?.url || t.deck}
                     target="_blank"
                     rel="noreferrer"
                     className="text-link"
@@ -634,6 +634,11 @@ export function Organizer({
           data={data}
           team={editing}
           staff
+          onDeckUpdated={(patch) => {
+            setTeams((prev) =>
+              prev.map((x) => (x.user_id === editing.user_id ? { ...x, ...patch } : x)),
+            );
+          }}
           close={() => setEditing(null)}
           saved={load}
         />

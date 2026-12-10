@@ -122,6 +122,7 @@ export default async function handler(req, res) {
       const beforeDeadline = Number.isFinite(deadlineMs) && Date.now() <= deadlineMs;
       const teams=teamsRows.map(readTeam).map(t=>{
         const rev=logoRevs.get(t.user_id)||"";
+        const deckFile=deckFiles.get(t.user_id)||null;
         const isLeader=!a.individual||t.members[0]?.id===a.user.id;
         const teamUnlocked=t.can_edit===true||(t.can_edit!==false&&beforeDeadline);
         const roleAllowed=editScope==="all"||(editScope==="leader"&&isLeader);
@@ -130,7 +131,8 @@ export default async function handler(req, res) {
           ...t,
           team_code:t.ar_team_codes?.[0]?.code||fallbackCode(t.user_id),
           team_logo:rev?teamLogoUrl(t.user_id,rev):"",
-          deck_file:deckFiles.get(t.user_id)||null,
+          deck:deckFile?"":t.deck,
+          deck_file:deckFile,
           is_leader:isLeader,
           team_unlocked:teamUnlocked,
           can_modify:canModify,
@@ -233,7 +235,19 @@ export default async function handler(req, res) {
       }
       if (b.action === "deck_commit") {
         const deckFile = await commitTeamDeck(target, b);
-        return res.json({ ok: true, deck_file: deckFile });
+        // Clear any legacy external link so only the latest uploaded file is shown.
+        take(
+          await db
+            .from("ar_teams")
+            .update(storeTeam({ deck: "" }, target))
+            .eq("user_id", target)
+            .select("user_id")
+            .single(),
+        );
+        invalidate("team:" + target);
+        invalidate("screen:snapshot");
+        invalidatePrefix("scanner:");
+        return res.json({ ok: true, deck: "", deck_file: deckFile });
       }
       if (b.action === "deck_link") {
         const rawDeck = typeof b.deck === "string" ? b.deck.trim() : "";
@@ -243,6 +257,9 @@ export default async function handler(req, res) {
         }
         if (!deckUrl && !(await teamDeckMeta(target))) {
           fail(400, "Provide an HTTPS presentation link or upload a PPT/PDF file.");
+        }
+        if (deckUrl) {
+          await deleteTeamDeck(target);
         }
         take(
           await db
@@ -255,7 +272,7 @@ export default async function handler(req, res) {
         invalidate("team:" + target);
         invalidate("screen:snapshot");
         invalidatePrefix("scanner:");
-        return res.json({ ok: true, deck: deckUrl });
+        return res.json({ ok: true, deck: deckUrl, deck_file: deckUrl ? null : undefined });
       }
       if (b.action === "deck_remove") {
         await deleteTeamDeck(target);
@@ -385,6 +402,9 @@ export default async function handler(req, res) {
       status: a.staff && b.status && ["Under review","Shortlisted","Not shortlisted","Completed"].includes(b.status) ? b.status : "Under review",
       ...(canEdit !== undefined ? { can_edit: canEdit } : {}),
     };
+    if (deckUrl && existingDeckFile) {
+      await deleteTeamDeck(target);
+    }
     const saved = readTeam(
       take(
         await db

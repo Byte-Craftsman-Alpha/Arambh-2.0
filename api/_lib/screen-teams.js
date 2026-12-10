@@ -78,7 +78,7 @@ export function formatScreenTeam(rawTeam, passByOwner, logoRevs, entries = [], d
     track: t.ar_tracks?.title || "Open Innovation",
     status: t.status || "",
     project: t.project || "",
-    deck: t.deck || publicTeamDeckUrl(t.user_id, deckRev),
+    deck: publicTeamDeckUrl(t.user_id, deckRev) || t.deck || "",
     video: t.video || "",
     teamLogo: publicTeamLogoUrl(t.user_id, rev),
     leader: members[0]?.name || "",

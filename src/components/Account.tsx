@@ -106,6 +106,7 @@ export function TeamForm({
   saved,
   staff = false,
   individual = false,
+  onDeckUpdated,
 }: {
   data: Hub;
   team: Team;
@@ -113,11 +114,15 @@ export function TeamForm({
   saved: () => Promise<void>;
   staff?: boolean;
   individual?: boolean;
+  onDeckUpdated?: (patch: { deck?: string; deck_file?: DeckFile | null }) => void;
 }) {
   const [step, setStep] = useState(0),
     [busy, setBusy] = useState(false),
     [uploadPct, setUploadPct] = useState<number | null>(null),
     [deckFile, setDeckFile] = useState<DeckFile | null>(team?.deck_file || null),
+    [deckMode, setDeckMode] = useState<"file" | "link">(
+      team?.deck_file ? "file" : team?.deck ? "link" : "file",
+    ),
     [error, setError] = useState("");
   const rosterManaged = !staff && individual;
   const steps = rosterManaged ? ["Team", "Proposal"] : ["Team", "Participants", "Proposal"];
@@ -167,6 +172,15 @@ export function TeamForm({
             setStep(step + 1);
             return;
           }
+          if (deckMode === "file" && !deckFile) {
+            setError("Upload a PPT, PPTX, or PDF file, or switch to Presentation link.");
+            return;
+          }
+          const finalDeckUrl = deckMode === "link" ? normalizeUrl(form.deck) : "";
+          if (deckMode === "link" && !finalDeckUrl) {
+            setError("Enter a valid HTTPS presentation link, or switch to Upload PPT / PDF.");
+            return;
+          }
           setBusy(true);
           setError("");
           try {
@@ -175,7 +189,7 @@ export function TeamForm({
               name: form.name.trim(),
               college: form.college.trim(),
               project: form.project.trim(),
-              deck: normalizeUrl(form.deck),
+              deck: finalDeckUrl,
               video: normalizeUrl(form.video),
               ...(rosterManaged
                 ? {}
@@ -290,63 +304,96 @@ export function TeamForm({
                 placeholder="What will you build, and who will it help?"
               />
             </label>
-            <div className="deck-inline-upload">
-              <div className="deck-inline-upload-row">
-                <div>
-                  <span className="mini">UPLOAD PRESENTATION FILE (MAX 100 MB · PPT, PPTX, PDF)</span>
-                  <small className="muted">
-                    {deckFile
-                      ? `${deckFile.filename} (${formatDeckBytes(deckFile.size)})`
-                      : "Optional if providing a presentation link below."}
-                  </small>
-                </div>
-                <label className="btn upload-control">
-                  {uploadPct !== null
-                    ? `Uploading ${uploadPct}%`
-                    : deckFile
-                      ? "Change PPT / PDF"
-                      : "Upload PPT / PDF"}
-                  <input
-                    type="file"
-                    accept=".ppt,.pptx,.pdf,application/pdf,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation"
-                    disabled={busy || uploadPct !== null}
-                    onChange={async (e) => {
-                      const file = e.target.files?.[0];
-                      e.target.value = "";
-                      if (!file) return;
-                      setError("");
-                      setUploadPct(0);
-                      try {
-                        const uploaded = await uploadPresentationFile(team.user_id, file, setUploadPct);
-                        setDeckFile(uploaded);
-                      } catch (err) {
-                        setError(msg(err));
-                      } finally {
-                        setUploadPct(null);
-                      }
-                    }}
-                  />
-                </label>
-              </div>
-              {uploadPct !== null && (
-                <div className="deck-progress" role="progressbar" aria-valuenow={uploadPct} aria-valuemin={0} aria-valuemax={100}>
-                  <span style={{ width: `${uploadPct}%` }} />
-                </div>
-              )}
+            <div className="deck-mode-switch" role="tablist" aria-label="Presentation submission method">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={deckMode === "file"}
+                className={"btn" + (deckMode === "file" ? " is-mode-active" : "")}
+                disabled={busy || uploadPct !== null}
+                onClick={() => {
+                  setDeckMode("file");
+                  setError("");
+                }}
+              >
+                Upload PPT / PDF
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={deckMode === "link"}
+                className={"btn" + (deckMode === "link" ? " is-mode-active" : "")}
+                disabled={busy || uploadPct !== null}
+                onClick={() => {
+                  setDeckMode("link");
+                  setError("");
+                }}
+              >
+                Use presentation link
+              </button>
             </div>
-            <label>
-              Presentation link {deckFile ? <small>OPTIONAL WITH FILE</small> : null}
-              <input
-                type="url"
-                pattern="https://.+"
-                required={!deckFile}
-                value={form.deck}
-                onBlur={(e) => fld("deck", normalizeUrl(e.target.value))}
-                onChange={(e) => fld("deck", e.target.value)}
-                placeholder="https://…"
-              />
-              <small>Share a viewable PPT/PDF link (or upload a PPT/PDF file above).</small>
-            </label>
+            {deckMode === "file" ? (
+              <div className="deck-inline-upload">
+                <div className="deck-inline-upload-row">
+                  <div>
+                    <span className="mini">PRESENTATION FILE (MAX 100 MB · PPT, PPTX, PDF)</span>
+                    <small className="muted">
+                      {deckFile
+                        ? `${deckFile.filename} (${formatDeckBytes(deckFile.size)})`
+                        : "Select a .ppt, .pptx, or .pdf presentation file."}
+                    </small>
+                  </div>
+                  <label className="btn upload-control">
+                    {uploadPct !== null
+                      ? `Uploading ${uploadPct}%`
+                      : deckFile
+                        ? "Change PPT / PDF"
+                        : "Upload PPT / PDF"}
+                    <input
+                      type="file"
+                      accept=".ppt,.pptx,.pdf,application/pdf,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation"
+                      disabled={busy || uploadPct !== null}
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = "";
+                        if (!file) return;
+                        setError("");
+                        setUploadPct(0);
+                        try {
+                          const uploaded = await uploadPresentationFile(team.user_id, file, setUploadPct);
+                          setDeckFile(uploaded);
+                          fld("deck", "");
+                          onDeckUpdated?.({ deck: "", deck_file: uploaded });
+                        } catch (err) {
+                          setError(msg(err));
+                        } finally {
+                          setUploadPct(null);
+                        }
+                      }}
+                    />
+                  </label>
+                </div>
+                {uploadPct !== null && (
+                  <div className="deck-progress" role="progressbar" aria-valuenow={uploadPct} aria-valuemin={0} aria-valuemax={100}>
+                    <span style={{ width: `${uploadPct}%` }} />
+                  </div>
+                )}
+              </div>
+            ) : (
+              <label>
+                Presentation link
+                <input
+                  type="url"
+                  pattern="https://.+"
+                  required
+                  value={form.deck}
+                  onBlur={(e) => fld("deck", normalizeUrl(e.target.value))}
+                  onChange={(e) => fld("deck", e.target.value)}
+                  placeholder="https://…"
+                />
+                <small>Share a viewable PPT or PDF link (HTTPS). Replaces any uploaded file.</small>
+              </label>
+            )}
             <label>
               Concept video link <small>OPTIONAL</small>
               <input
@@ -583,8 +630,9 @@ export function Portal({ data, user }: { data: Hub; user: PortalUser | null }) {
                   {!user.demo && !canModifyTeam && (
                     <span className="badge">{editLockReason}</span>
                   )}
-                  {t.deck&&<External href={t.deck}>Presentation link</External>}
-                  {t.deck_file&&<External href={t.deck_file.url}>Uploaded PPT / PDF</External>}
+                  {(t.deck_file?.url || t.deck) && (
+                    <External href={t.deck_file?.url || t.deck}>View presentation</External>
+                  )}
                   {t.video && <External href={t.video}>Concept video</External>}
                   {!user.demo&&!user.individual&&<button
                     className="text-link muted"
@@ -610,6 +658,11 @@ export function Portal({ data, user }: { data: Hub; user: PortalUser | null }) {
           data={data}
           team={t}
           individual={user.individual}
+          onDeckUpdated={(patch) => {
+            setTeams((prev) =>
+              prev.map((x) => (x.user_id === t.user_id ? { ...x, ...patch } : x)),
+            );
+          }}
           saved={load}
           close={() => setEdit(false)}
         />
