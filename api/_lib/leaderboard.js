@@ -111,7 +111,7 @@ export async function readLeaderboardDoc() {
       .maybeSingle(),
   );
   if (!row) {
-    return { entries: [], revision: "", updatedAt: null };
+    return { entries: [], revision: "", updatedAt: null, locked: false };
   }
   const saved = open(row.payload, LEADERBOARD_CONTEXT);
   const entries = rankLeaderboard(saved?.entries || []);
@@ -119,15 +119,17 @@ export async function readLeaderboardDoc() {
     entries,
     revision: row.revision || "",
     updatedAt: saved?.updatedAt || null,
+    locked: saved?.locked === true,
   };
 }
 
 export async function getPublicLeaderboard() {
   const doc = await readLeaderboardDoc();
   return {
-    entries: doc.entries,
+    entries: doc.locked ? [] : doc.entries,
     updatedAt: doc.updatedAt,
     revision: doc.revision,
+    locked: doc.locked,
     realtime: {
       url: process.env.NEXT_PUBLIC_SUPABASE_URL || "",
       key: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "",
@@ -139,15 +141,17 @@ export async function getPublicLeaderboard() {
 export async function mutateLeaderboard(mutator) {
   for (let attempt = 0; attempt < 3; attempt++) {
     const current = await readLeaderboardDoc();
-    const result = mutator(current.entries.map((e) => ({ ...e })));
+    const result = mutator(current.entries.map((e) => ({ ...e })), current);
     const nextEntries = rankLeaderboard(result.entries);
+    const locked =
+      typeof result.locked === "boolean" ? result.locked : current.locked;
     if (nextEntries.length > MAX_ENTRIES) {
       fail(400, `Leaderboard supports up to ${MAX_ENTRIES} teams.`);
     }
     const now = new Date().toISOString();
     const nextRevision = randomUUID();
     const payload = seal(
-      { entries: nextEntries, updatedAt: now },
+      { entries: nextEntries, updatedAt: now, locked },
       LEADERBOARD_CONTEXT,
     );
 
@@ -180,13 +184,15 @@ export async function mutateLeaderboard(mutator) {
     await broadcastScreenEvent("leaderboard", {
       updatedAt: now,
       revision: nextRevision,
-      entries: serializedSize < 64000 ? nextEntries : null,
+      locked,
+      entries: locked ? [] : serializedSize < 64000 ? nextEntries : null,
     });
 
     return {
       entries: nextEntries,
       updatedAt: now,
       revision: nextRevision,
+      locked,
       entry: result.entry
         ? nextEntries.find((x) => x.id === result.entry.id) || result.entry
         : null,

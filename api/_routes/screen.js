@@ -138,8 +138,9 @@ export default async function handler(req, res) {
         teams,
         recentCheckins: recentCheckins.slice(0, 20),
         results: podium,
-        leaderboard: leaderboardDoc.entries,
+        leaderboard: leaderboardDoc.locked ? [] : leaderboardDoc.entries,
         leaderboardUpdatedAt: leaderboardDoc.updatedAt,
+        leaderboardLocked: leaderboardDoc.locked === true,
         tracks: take(tracksRes),
         event: {
           title: info.title || "Aarambh 2.0",

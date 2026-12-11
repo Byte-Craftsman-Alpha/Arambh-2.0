@@ -5,6 +5,7 @@ import {
   getPublicLeaderboard,
   mutateLeaderboard,
   parsePoints,
+  readLeaderboardDoc,
   roundPoints,
 } from "../_lib/leaderboard.js";
 
@@ -12,7 +13,13 @@ export default async function handler(req, res) {
   if (cors(req, res)) return;
   try {
     if (req.method === "GET") {
-      const data = await getPublicLeaderboard();
+      let data;
+      if (req.query?.admin === "1") {
+        await auth(req, true);
+        data = await readLeaderboardDoc();
+      } else {
+        data = await getPublicLeaderboard();
+      }
       res.setHeader("Cache-Control", "no-store, max-age=0");
       return res.json(data);
     }
@@ -50,6 +57,18 @@ export default async function handler(req, res) {
     }
 
     if (req.method === "PUT") {
+      if (b.action === "lock") {
+        if (typeof b.locked !== "boolean") {
+          fail(400, "Choose whether to lock or unlock the leaderboard.");
+        }
+        const saved = await mutateLeaderboard((entries) => ({
+          entries,
+          entry: null,
+          locked: b.locked,
+        }));
+        return res.json({ ok: true, ...saved });
+      }
+
       const id = text(b.id, 64);
       if (!id) fail(400, "Select a leaderboard entry to update.");
       const now = new Date().toISOString();

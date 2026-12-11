@@ -167,6 +167,9 @@ export function Home({
   brief: () => void;
   track: (t: Track) => void;
 }) {
+  const [leaderboardLocked, setLeaderboardLocked] = useState(
+    data.leaderboard?.locked === true,
+  );
   const e = data.event.info;
   const title=e.title.match(/^(.*?)\s+(\d+(?:\.\d+)+)$/);
   return (
@@ -239,7 +242,11 @@ export function Home({
         </div>
         <span className="feed-bars">▂▃▅▇▅▃</span>
       </div>
-      <section className="section" id="live-leaderboard">
+      <section
+        className="section"
+        id="live-leaderboard"
+        hidden={leaderboardLocked}
+      >
         <SectionHead
           n="LIVE"
           kicker="REAL-TIME STANDINGS"
@@ -254,6 +261,7 @@ export function Home({
           initial={data.leaderboard}
           tracks={data.tracks}
           compact
+          onLockChange={setLeaderboardLocked}
         />
       </section>
       <section className="section">

@@ -1,6 +1,8 @@
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import {
   Edit3,
+  LockKeyhole,
+  LockKeyholeOpen,
   Plus,
   Radio,
   RotateCcw,
@@ -81,6 +83,8 @@ export function LeaderboardAdmin({
     () => data.leaderboard?.entries || [],
   );
   const [loading, setLoading] = useState(true);
+  const [locked, setLocked] = useState(data.leaderboard?.locked === true);
+  const [lockBusy, setLockBusy] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState("");
@@ -112,9 +116,12 @@ export function LeaderboardAdmin({
 
   useEffect(() => {
     let active = true;
-    (api("leaderboard") as Promise<LeaderboardPayload>)
+    (api("leaderboard?admin=1") as Promise<LeaderboardPayload>)
       .then((res) => {
-        if (active) setEntries(res.entries || []);
+        if (active) {
+          setEntries(res.entries || []);
+          setLocked(res.locked === true);
+        }
       })
       .catch((e) => {
         if (active) setError(msg(e));
@@ -129,8 +136,34 @@ export function LeaderboardAdmin({
 
   const syncAfterMutation = (res: LeaderboardPayload) => {
     setEntries(res.entries || []);
-    notifyLeaderboardUpdate(res);
+    setLocked(res.locked === true);
+    notifyLeaderboardUpdate({
+      ...res,
+      entries: res.locked ? [] : res.entries,
+    });
     void refresh().catch(() => {});
+  };
+
+  const toggleLock = async () => {
+    setError("");
+    setNote("");
+    setLockBusy(true);
+    try {
+      const res = (await api("leaderboard", "PUT", {
+        action: "lock",
+        locked: !locked,
+      })) as LeaderboardPayload;
+      syncAfterMutation(res);
+      setNote(
+        res.locked
+          ? "Leaderboard locked. Public standings are hidden; admin edits are staged."
+          : "Leaderboard unlocked. All saved changes are now live.",
+      );
+    } catch (err) {
+      setError(msg(err));
+    } finally {
+      setLockBusy(false);
+    }
   };
 
   const registeredChoices = useMemo(() => {
@@ -209,7 +242,11 @@ export function LeaderboardAdmin({
       setTeamCode("");
       setProject("");
       setPrefillId("");
-      setNote(`Added "${trimmed}" (${formatPoints(pts)} pts) — live leaderboard updated.`);
+      setNote(
+        locked
+          ? `Added "${trimmed}" (${formatPoints(pts)} pts) to the locked leaderboard.`
+          : `Added "${trimmed}" (${formatPoints(pts)} pts) — live leaderboard updated.`,
+      );
     } catch (err) {
       setError(msg(err));
     } finally {
@@ -228,7 +265,7 @@ export function LeaderboardAdmin({
         delta,
       })) as LeaderboardPayload;
       syncAfterMutation(res);
-      setNote("Score updated and broadcast live.");
+      setNote(locked ? "Score saved to the locked leaderboard." : "Score updated and broadcast live.");
     } catch (err) {
       setError(msg(err));
     } finally {
@@ -246,7 +283,11 @@ export function LeaderboardAdmin({
         points: nextPoints,
       })) as LeaderboardPayload;
       syncAfterMutation(res);
-      setNote("Points updated and rankings recalculated live.");
+      setNote(
+        locked
+          ? "Points saved to the locked leaderboard."
+          : "Points updated and rankings recalculated live.",
+      );
     } catch (err) {
       setError(msg(err));
     } finally {
@@ -286,7 +327,11 @@ export function LeaderboardAdmin({
       })) as LeaderboardPayload;
       syncAfterMutation(res);
       setEditing(null);
-      setNote("Leaderboard entry updated live.");
+      setNote(
+        locked
+          ? "Leaderboard entry saved. It will publish when you unlock the board."
+          : "Leaderboard entry updated live.",
+      );
     } catch (err) {
       setError(msg(err));
     } finally {
@@ -308,8 +353,12 @@ export function LeaderboardAdmin({
       syncAfterMutation(res);
       setNote(
         confirmRemove === "all"
-          ? "Leaderboard cleared live."
-          : `Removed "${confirmRemove.teamName}" from the leaderboard.`,
+          ? locked
+            ? "Locked leaderboard cleared. The public view remains hidden."
+            : "Leaderboard cleared live."
+          : locked
+            ? `Removed "${confirmRemove.teamName}" from the locked leaderboard.`
+            : `Removed "${confirmRemove.teamName}" from the leaderboard.`,
       );
       setConfirmRemove(null);
     } catch (err) {
@@ -328,12 +377,24 @@ export function LeaderboardAdmin({
           <div className="eyebrow">REAL-TIME RANKING DESK</div>
           <h3>Live leaderboard control</h3>
           <p>
-            Add any team name (even starting at 0 points) and update points anytime. Rankings sort automatically and broadcast live to the main page.
+            Add teams or update scores anytime. Lock the public leaderboard to stage changes, then unlock to publish them together.
           </p>
         </div>
-        <span className="lb-live-pill is-live">
-          <Radio size={12} /> INSTANT BROADCAST
-        </span>
+        <div className="actions">
+          <span className={`lb-live-pill ${locked ? "" : "is-live"}`}>
+            {locked ? <LockKeyhole size={12} /> : <Radio size={12} />}
+            {locked ? "PUBLIC VIEW HIDDEN" : "INSTANT BROADCAST"}
+          </span>
+          <button
+            type="button"
+            className={locked ? "btn primary" : "btn"}
+            onClick={() => void toggleLock()}
+            disabled={lockBusy}
+          >
+            {locked ? <LockKeyholeOpen size={15} /> : <LockKeyhole size={15} />}
+            {lockBusy ? "Updating…" : locked ? "Unlock and publish" : "Lock public view"}
+          </button>
+        </div>
       </div>
 
       <div className="admin-counts">

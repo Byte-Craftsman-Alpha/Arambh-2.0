@@ -12,6 +12,7 @@ type BroadcastLeaderboard = {
   entries?: LeaderboardEntry[] | null;
   updatedAt?: string | null;
   revision?: string;
+  locked?: boolean;
 };
 
 export function useLiveLeaderboard(initial?: LeaderboardPayload) {
@@ -24,6 +25,7 @@ export function useLiveLeaderboard(initial?: LeaderboardPayload) {
   const [revision, setRevision] = useState<string>(
     () => initial?.revision || "",
   );
+  const [locked, setLocked] = useState(initial?.locked === true);
   const [realtime, setRealtime] = useState(initial?.realtime);
   const [loading, setLoading] = useState(!initial);
   const [err, setErr] = useState("");
@@ -43,15 +45,20 @@ export function useLiveLeaderboard(initial?: LeaderboardPayload) {
       nextUpdatedAt: string | null,
       nextRevision: string,
       highlightChanges = true,
+      nextLocked = false,
     ) => {
-      if (nextRevision && nextRevision === revisionRef.current) return;
+      const visibleEntries = nextLocked ? [] : nextEntries;
+      if (nextRevision && nextRevision === revisionRef.current) {
+        setLocked(nextLocked);
+        return;
+      }
 
-      if (highlightChanges && prevEntriesRef.current.length > 0) {
+      if (highlightChanges && !nextLocked && prevEntriesRef.current.length > 0) {
         const prevMap = new Map(
           prevEntriesRef.current.map((e) => [e.id, e]),
         );
         const nextDeltas: Record<string, LeaderboardDelta> = {};
-        for (const item of nextEntries) {
+        for (const item of visibleEntries) {
           const old = prevMap.get(item.id);
           if (!old) {
             nextDeltas[item.id] = { rankDelta: 0, pointDelta: item.points };
@@ -72,11 +79,12 @@ export function useLiveLeaderboard(initial?: LeaderboardPayload) {
         }
       }
 
-      prevEntriesRef.current = nextEntries;
+      prevEntriesRef.current = visibleEntries;
       revisionRef.current = nextRevision;
-      setEntries(nextEntries);
+      setEntries(visibleEntries);
       setUpdatedAt(nextUpdatedAt);
       setRevision(nextRevision);
+      setLocked(nextLocked);
     },
     [],
   );
@@ -91,6 +99,7 @@ export function useLiveLeaderboard(initial?: LeaderboardPayload) {
           res.updatedAt || null,
           res.revision || "",
           highlightChanges,
+          res.locked === true,
         );
         setErr("");
       } catch (e) {
@@ -115,6 +124,7 @@ export function useLiveLeaderboard(initial?: LeaderboardPayload) {
         payload.updatedAt || null,
         payload.revision || "",
         true,
+        payload.locked === true,
       );
       setLoading(false);
       setErr("");
@@ -178,6 +188,7 @@ export function useLiveLeaderboard(initial?: LeaderboardPayload) {
             ev.updatedAt || new Date().toISOString(),
             ev.revision || "",
             true,
+            ev.locked === true,
           );
           setLoading(false);
           setErr("");
@@ -214,6 +225,7 @@ export function useLiveLeaderboard(initial?: LeaderboardPayload) {
 
   return {
     entries,
+    locked,
     updatedAt,
     revision,
     loading,
