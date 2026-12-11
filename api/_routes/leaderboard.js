@@ -1,13 +1,84 @@
 import { randomUUID } from "node:crypto";
-import { auth, cors, done, fail, text } from "../_lib/access.js";
+import db from "../_lib/db-client.js";
+import { auth, cors, done, fail, take, text } from "../_lib/access.js";
+import { readTeam } from "../_lib/vault.js";
+import { fallbackCode } from "../_lib/credentials.js";
 import {
   cleanTeamFields,
+  emptyStage,
   getPublicLeaderboard,
   mutateLeaderboard,
   parsePoints,
   readLeaderboardDoc,
   roundPoints,
 } from "../_lib/leaderboard.js";
+
+async function hydrateCalloutFromDb(b) {
+  const kind = b.kind === "team" ? "team" : "participant";
+  const teamId = text(b.teamId || "", 64);
+  const memberId = text(b.memberId || "", 64);
+  let teamName = text(b.teamName || "", 80);
+  let teamCode = text(b.teamCode || "", 32).toUpperCase();
+  let track = text(b.track || "", 80);
+  let memberName = text(b.memberName || "", 80);
+
+  if (teamId) {
+    const raw = take(
+      await db
+        .from("ar_teams")
+        .select("*,ar_tracks(title),ar_team_codes(code)")
+        .eq("user_id", teamId)
+        .maybeSingle(),
+    );
+    if (raw) {
+      const t = readTeam(raw);
+      teamName = teamName || t.name || "";
+      teamCode = teamCode || t.ar_team_codes?.[0]?.code || fallbackCode(t.user_id);
+      track = track || t.ar_tracks?.title || "Open Innovation";
+      if (kind === "participant" && !memberName) {
+        const idx = memberId.startsWith(`${t.user_id}:m:`)
+          ? Number(memberId.split(":m:")[1])
+          : -1;
+        const found =
+          (t.members || []).find((m) => m.id && m.id === memberId) ||
+          (idx >= 0 ? (t.members || [])[idx] : null);
+        if (found) memberName = found.name || "";
+      }
+    }
+  }
+
+  const title =
+    text(b.title || "", 100) ||
+    (kind === "participant" ? memberName : teamName) ||
+    teamName;
+  if (!title) fail(400, "Select a participant or team for the callout.");
+
+  const subtitleParts =
+    kind === "participant"
+      ? [teamName, teamCode, track].filter(Boolean)
+      : [teamCode, track].filter(Boolean);
+  const subtitle = text(b.subtitle || "", 160) || subtitleParts.join(" · ");
+  const message =
+    text(b.message || "", 200) ||
+    (kind === "participant"
+      ? "Please report to the main stage / presentation desk."
+      : "Get ready — your team is called for stage presentation.");
+
+  return {
+    id: randomUUID(),
+    kind,
+    title,
+    subtitle,
+    message,
+    teamId,
+    memberId,
+    memberName,
+    teamName,
+    teamCode,
+    track,
+    createdAt: new Date().toISOString(),
+  };
+}
 
 export default async function handler(req, res) {
   if (cors(req, res)) return;
@@ -29,6 +100,7 @@ export default async function handler(req, res) {
 
     if (req.method === "POST") {
       const fields = cleanTeamFields(b);
+      const teamId = text(b.teamId || "", 64);
       const points = parsePoints(b.points, 0);
       const now = new Date().toISOString();
 
@@ -45,6 +117,7 @@ export default async function handler(req, res) {
         const entry = {
           id: randomUUID(),
           ...fields,
+          teamId,
           points,
           createdAt: now,
           updatedAt: now,
@@ -57,6 +130,8 @@ export default async function handler(req, res) {
     }
 
     if (req.method === "PUT") {
+      const now = new Date().toISOString();
+
       if (b.action === "lock") {
         if (typeof b.locked !== "boolean") {
           fail(400, "Choose whether to lock or unlock the leaderboard.");
@@ -69,9 +144,66 @@ export default async function handler(req, res) {
         return res.json({ ok: true, ...saved });
       }
 
+      if (b.action === "stage") {
+        const currentTeamId = text(b.currentTeamId || "", 64);
+        const nextTeamId = text(b.nextTeamId || "", 64);
+        const stageNote = text(b.stageNote || "", 120);
+        const saved = await mutateLeaderboard((entries) => ({
+          entries,
+          stage: {
+            currentTeamId,
+            nextTeamId,
+            stageNote,
+            updatedAt: now,
+          },
+          entry: null,
+        }));
+        return res.json({ ok: true, ...saved });
+      }
+
+      if (b.action === "advance") {
+        const saved = await mutateLeaderboard((entries, meta) => {
+          const prevStage = meta.stage || emptyStage();
+          const promotedId = prevStage.nextTeamId || "";
+          const suppliedNext = text(b.nextTeamId || "", 64);
+          return {
+            entries,
+            stage: {
+              currentTeamId: promotedId,
+              nextTeamId: suppliedNext === promotedId ? "" : suppliedNext,
+              stageNote:
+                b.stageNote !== undefined
+                  ? text(b.stageNote, 120)
+                  : prevStage.stageNote,
+              updatedAt: now,
+            },
+            entry: null,
+          };
+        });
+        return res.json({ ok: true, ...saved });
+      }
+
+      if (b.action === "callout") {
+        const callout = await hydrateCalloutFromDb(b);
+        const saved = await mutateLeaderboard((entries) => ({
+          entries,
+          callout,
+          entry: null,
+        }));
+        return res.json({ ok: true, ...saved });
+      }
+
+      if (b.action === "clear_callout") {
+        const saved = await mutateLeaderboard((entries) => ({
+          entries,
+          callout: null,
+          entry: null,
+        }));
+        return res.json({ ok: true, ...saved });
+      }
+
       const id = text(b.id, 64);
       if (!id) fail(400, "Select a leaderboard entry to update.");
-      const now = new Date().toISOString();
 
       const saved = await mutateLeaderboard((entries) => {
         const idx = entries.findIndex((e) => e.id === id);

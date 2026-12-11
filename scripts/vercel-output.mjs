@@ -9,10 +9,10 @@ const json=(path,value)=>writeFile(path,JSON.stringify(value,null,2)+'\n');
 await rm(out,{recursive:true,force:true});await mkdir(fn,{recursive:true});
 await cp(join(root,'dist'),join(out,'static'),{recursive:true});
 const archive=join(root,'artifacts/aarambh-vercel-source.tar.gz');
-assert((await stat(archive)).size<4000000,'Source archive exceeds the safe 4 MB response budget.');
+assert((await stat(archive)).size<4194304,'Source archive exceeds the safe 4 MiB response budget.');
 await mkdir(join(fn,'handoff'),{recursive:true});
 await cp(archive,join(fn,'handoff/aarambh-vercel-source.tar.gz'));
-for(const name of ['art/pass-template.jpg','art/certificate-template.jpg','fonts/spacebold.ttf','fonts/mono.ttf','fonts/jersey.ttf','fonts/serif.ttf']){const folder=name.split('/')[0];await mkdir(join(fn,'render-assets',folder),{recursive:true});await cp(join(root,'public',name),join(fn,'render-assets',name));}
+for(const name of ['art/pass-template.jpg','art/certificate-template.jpg','art/certificate-1st.jpg','art/certificate-2nd.jpg','art/certificate-3rd.jpg','fonts/spacebold.ttf','fonts/mono.ttf','fonts/jersey.ttf','fonts/serif.ttf']){const folder=name.split('/')[0];await mkdir(join(fn,'render-assets',folder),{recursive:true});await cp(join(root,'public',name),join(fn,'render-assets',name));}
 await build({absWorkingDir:root,entryPoints:['server/dispatch.mjs'],outfile:join(fn,'handler.cjs'),bundle:true,platform:'node',target:'node22',format:'cjs',minify:true,sourcemap:false,legalComments:'none',footer:{js:'module.exports = module.exports.default;'}});
 await json(join(fn,'.vc-config.json'),{runtime:'nodejs22.x',launcherType:'Nodejs',handler:'handler.cjs',shouldAddHelpers:true,maxDuration:30});
 // Only the listed URLs reach the function. Internal helpers never become routes.

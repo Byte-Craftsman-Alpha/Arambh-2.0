@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import gsap from "gsap";
 import { createClient } from "@supabase/supabase-js";
 import {
   AnimatePresence,
@@ -6,29 +7,40 @@ import {
   motion,
 } from "framer-motion";
 import {
-  Activity,
-  Award,
-  BellRing,
-  CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
+  ArrowUpRight,
+  ArrowsIn as Minimize2,
+  ArrowsOut as Maximize2,
+  BellRinging as BellRing,
+  Broadcast as Radio,
+  CaretLeft as ChevronLeft,
+  CaretRight as ChevronRight,
+  CheckCircle as CheckCircle2,
   Clock,
   Crown,
-  Maximize2,
-  Minimize2,
+  FileText,
+  Medal as Award,
   Pause,
   Play,
-  Radio,
+  PresentationChart,
+  Pulse as Activity,
   ShieldCheck,
-  Sparkles,
+  Sparkle as Sparkles,
+  SpeakerHigh as Volume2,
+  SpeakerSlash as VolumeX,
   Trophy,
   UserCheck,
   Users,
-  Volume2,
-  VolumeX,
-} from "lucide-react";
+  VideoCamera,
+} from "@phosphor-icons/react";
 import { api, msg } from "../lib/client";
-import type { LeaderboardEntry } from "../lib/client";
+import type {
+  LeaderboardEntry,
+  LeaderboardPayload,
+  StageCallout,
+  StageState,
+  StageTeamDetail,
+} from "../lib/client";
+import { StageShowcase } from "./StageShowcase";
 import { ErrorLine, Load } from "./UI";
 import "./smart-screen.css";
 import "./leaderboard.css";
@@ -38,6 +50,7 @@ type ScreenMember = {
   name: string;
   year: string;
   serial: string;
+  isLeader?: boolean;
   checkedIn: string | null;
 };
 
@@ -49,6 +62,12 @@ type ScreenTeam = {
   track: string;
   status: string;
   project: string;
+  deck?: string;
+  video?: string;
+  teamLogo?: string;
+  leader?: string;
+  points?: number | null;
+  rank?: number | null;
   members: ScreenMember[];
   checkedInCount: number;
   totalMembers: number;
@@ -81,6 +100,11 @@ type ScreenPayload = {
   results: { rank: number; team: string; project: string }[];
   leaderboard?: LeaderboardEntry[];
   leaderboardUpdatedAt?: string | null;
+  leaderboardRevision?: string;
+  stage?: StageState;
+  callout?: StageCallout | null;
+  currentTeam?: StageTeamDetail | null;
+  nextTeam?: StageTeamDetail | null;
   tracks: { id: number; title: string; subtitle: string; tag: string; color: string }[];
   event: {
     title: string;
@@ -183,6 +207,11 @@ function ParticleMorphCanvas({
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const shockRef = useRef(0);
+  const pointerRef = useRef<{ x: number; y: number; active: boolean }>({
+    x: 0,
+    y: 0,
+    active: false,
+  });
 
   useEffect(() => {
     if (pulseKey > 0) shockRef.current = 1;
@@ -310,6 +339,17 @@ function ParticleMorphCanvas({
           pt.vy += (sy / dist) * shock * 2.4;
         }
 
+        if (pointerRef.current.active && !reduce && !paused) {
+          const px = pt.x - pointerRef.current.x;
+          const py = pt.y - pointerRef.current.y;
+          const pd = Math.hypot(px, py);
+          if (pd > 1 && pd < 110) {
+            const push = ((110 - pd) / 110) * 1.45;
+            pt.vx += (px / pd) * push;
+            pt.vy += (py / pd) * push;
+          }
+        }
+
         pt.x += pt.vx;
         pt.y += pt.vy;
 
@@ -328,10 +368,24 @@ function ParticleMorphCanvas({
       }
     };
 
+    const heroEl = canvas.parentElement;
+    const onMove = (e: PointerEvent) => {
+      if (e.pointerType !== "mouse") return;
+      const r = canvas.getBoundingClientRect();
+      pointerRef.current = { x: e.clientX - r.left, y: e.clientY - r.top, active: true };
+    };
+    const onLeave = () => {
+      pointerRef.current.active = false;
+    };
+    heroEl?.addEventListener("pointermove", onMove, { passive: true });
+    heroEl?.addEventListener("pointerleave", onLeave);
+
     raf = requestAnimationFrame(render);
     return () => {
       cancelAnimationFrame(raf);
       window.removeEventListener("resize", resize);
+      heroEl?.removeEventListener("pointermove", onMove);
+      heroEl?.removeEventListener("pointerleave", onLeave);
     };
   }, [paused]);
 
@@ -382,13 +436,76 @@ export function SmartScreen() {
   const [pulseKey, setPulseKey] = useState(0);
   const [clock, setClock] = useState(() => new Date());
   const screenRef = useRef<HTMLDivElement>(null);
+  const spotlightCardRef = useRef<HTMLDivElement>(null);
   const toastTimer = useRef<number>(0);
+  const lastCalloutIdRef = useRef<string>("");
   const chimeRef = useRef(chime);
-  chimeRef.current = chime;
+  useEffect(() => {
+    chimeRef.current = chime;
+  }, [chime]);
+
+  const applyLeaderboardLive = useCallback(
+    (ev: Partial<LeaderboardPayload>) => {
+      setPulseKey((k) => k + 1);
+      if (ev.callout?.id && ev.callout.id !== lastCalloutIdRef.current) {
+        lastCalloutIdRef.current = ev.callout.id;
+        if (chimeRef.current) playCheckinChime();
+        setToast({
+          id: ev.callout.id,
+          title:
+            ev.callout.kind === "participant"
+              ? `Callout: ${ev.callout.title}`
+              : `Team callout: ${ev.callout.title}`,
+          subtitle: ev.callout.message || ev.callout.subtitle || "Stage callout",
+          track: ev.callout.track || "",
+          time: new Date(ev.callout.createdAt || Date.now()).toLocaleTimeString(
+            [],
+            { hour: "2-digit", minute: "2-digit" },
+          ),
+        });
+        window.clearTimeout(toastTimer.current);
+        toastTimer.current = window.setTimeout(() => setToast(null), 8000);
+      }
+
+      if (ev.currentTeam?.teamId || ev.stage?.currentTeamId) {
+        const targetId = ev.currentTeam?.teamId || ev.stage?.currentTeamId;
+        setData((curr) => {
+          if (curr && targetId) {
+            const idx = curr.teams.findIndex((t) => t.teamId === targetId);
+            if (idx >= 0) setSpotlightIdx(idx);
+          }
+          return curr;
+        });
+      }
+
+      if (Array.isArray(ev.entries)) {
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                leaderboard: ev.entries || [],
+                leaderboardUpdatedAt: ev.updatedAt || new Date().toISOString(),
+                leaderboardRevision: ev.revision || prev.leaderboardRevision,
+                stage: ev.stage ?? prev.stage,
+                callout: ev.callout !== undefined ? ev.callout : prev.callout,
+                currentTeam:
+                  ev.currentTeam !== undefined ? ev.currentTeam : prev.currentTeam,
+                nextTeam:
+                  ev.nextTeam !== undefined ? ev.nextTeam : prev.nextTeam,
+              }
+            : prev,
+        );
+      }
+    },
+    [],
+  );
 
   const fetchSnapshot = useCallback(async () => {
     try {
       const snap = (await api("screen")) as ScreenPayload;
+      if (snap.callout?.id && !lastCalloutIdRef.current) {
+        lastCalloutIdRef.current = snap.callout.id;
+      }
       setData(snap);
       setErr("");
       return snap;
@@ -403,11 +520,30 @@ export function SmartScreen() {
     const ticker = window.setInterval(() => setClock(new Date()), 15000);
     const onFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
     document.addEventListener("fullscreenchange", onFs);
+
+    const onCustom = (ev: Event) => {
+      applyLeaderboardLive((ev as CustomEvent<LeaderboardPayload>).detail || {});
+    };
+    window.addEventListener("aarambh-leaderboard-update", onCustom);
+
+    let bc: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel !== "undefined") {
+        bc = new BroadcastChannel("aarambh-leaderboard");
+        bc.onmessage = (ev) =>
+          applyLeaderboardLive((ev.data || {}) as LeaderboardPayload);
+      }
+    } catch {
+      /* Ignore BroadcastChannel failures. */
+    }
+
     return () => {
       window.clearInterval(ticker);
       document.removeEventListener("fullscreenchange", onFs);
+      window.removeEventListener("aarambh-leaderboard-update", onCustom);
+      bc?.close();
     };
-  }, [fetchSnapshot]);
+  }, [fetchSnapshot, applyLeaderboardLive]);
 
   // Live Supabase Realtime WebSocket subscription fed by /api/scanner & /api/passes check-ins.
   const rtUrl = data?.realtime?.url || "";
@@ -525,22 +661,13 @@ export function SmartScreen() {
         void fetchSnapshot();
       })
       .on("broadcast", { event: "leaderboard" }, ({ payload }) => {
-        setPulseKey((k) => k + 1);
-        const ev = (payload || {}) as {
-          entries?: LeaderboardEntry[] | null;
-          updatedAt?: string | null;
-        };
+        const ev = (payload || {}) as Partial<LeaderboardPayload>;
         if (Array.isArray(ev.entries)) {
-          setData((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  leaderboard: ev.entries || [],
-                  leaderboardUpdatedAt: ev.updatedAt || new Date().toISOString(),
-                }
-              : prev,
-          );
+          applyLeaderboardLive(ev);
         } else {
+          if (ev.stage || ev.callout !== undefined) {
+            applyLeaderboardLive(ev);
+          }
           void fetchSnapshot();
         }
       })
@@ -558,7 +685,7 @@ export function SmartScreen() {
       window.clearInterval(resync);
       void sb.removeChannel(channel);
     };
-  }, [rtUrl, rtKey, rtChannel, fetchSnapshot]);
+  }, [rtUrl, rtKey, rtChannel, fetchSnapshot, applyLeaderboardLive]);
 
   // Auto-rotate featured Team & Participant spotlight when not paused
   const teamsCount = data?.teams.length || 0;
@@ -580,6 +707,51 @@ export function SmartScreen() {
           Date.parse(a.latestCheckinAt || "0"),
       );
   }, [data]);
+
+  const activeSpotlightCode = data?.teams.length
+    ? data.teams[spotlightIdx % data.teams.length]?.teamCode || ""
+    : "";
+
+  useEffect(() => {
+    const el = spotlightCardRef.current;
+    if (!el || !activeSpotlightCode) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const ctx = gsap.context(() => {
+      gsap.fromTo(
+        el,
+        {
+          opacity: 0,
+          y: 14,
+          scale: 0.972,
+          transformOrigin: "0% 0%",
+          clipPath: "inset(0 0 100% 0 round 8px)",
+        },
+        {
+          opacity: 1,
+          y: 0,
+          scale: 1,
+          clipPath: "inset(0 0 0% 0 round 8px)",
+          duration: 0.62,
+          ease: "expo.out",
+          clearProps: "clipPath,transform",
+        },
+      );
+      gsap.fromTo(
+        el.querySelectorAll(".spotlight-stagger"),
+        { opacity: 0, y: 10 },
+        {
+          opacity: 1,
+          y: 0,
+          duration: 0.44,
+          stagger: 0.045,
+          delay: 0.08,
+          ease: "power3.out",
+          clearProps: "transform",
+        },
+      );
+    }, el);
+    return () => ctx.revert();
+  }, [activeSpotlightCode]);
 
   if (!data && err) {
     return (
@@ -646,7 +818,7 @@ export function SmartScreen() {
                 initial={{ opacity: 0, y: -24, scale: 0.92 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: -16, scale: 0.95 }}
-                transition={{ duration: 0.42, ease: SNAPPY_EASE }}
+                transition={{ type: "spring", stiffness: 440, damping: 24 }}
               >
                 <div className="screen-toast-icon">
                   <BellRing size={20} />
@@ -724,7 +896,7 @@ export function SmartScreen() {
                 aria-pressed={chime}
               >
                 {chime ? <Volume2 size={14} /> : <VolumeX size={14} />}
-                {chime ? "Check-in chime on" : "Check-in chime off"}
+                Check-in chime ({chime ? "On" : "Off"})
               </button>
               <button
                 type="button"
@@ -820,6 +992,25 @@ export function SmartScreen() {
             <small>{partPct}% builders cleared entry gate</small>
           </motion.article>
         </section>
+
+        {/* Live Stage: Now Presenting Team, Next Team Callout & Participant Callouts */}
+        <StageShowcase
+          stage={data.stage}
+          callout={data.callout}
+          currentTeam={data.currentTeam}
+          nextTeam={data.nextTeam}
+          onInspectTeam={(teamId) => {
+            const idx = data.teams.findIndex((t) => t.teamId === teamId);
+            if (idx >= 0) {
+              setSpotlightIdx(idx);
+              spotlightCardRef.current?.scrollIntoView({
+                behavior: "smooth",
+                block: "nearest",
+              });
+            }
+          }}
+          showStandby
+        />
 
         {/* Winner Podium Showcase (Engaging Blank Slots or Live Announced Winners) */}
         <section className="screen-podium-section">
@@ -986,45 +1177,86 @@ export function SmartScreen() {
             </div>
 
             {spotlightTeam && (
-              <AnimatePresence mode="wait">
-                <motion.div
-                  key={spotlightTeam.teamCode}
-                  className="spotlight-morph-card"
-                  initial={{ opacity: 0, y: 14, scale: 0.988 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: -12, scale: 0.99 }}
-                  transition={{ duration: 0.38, ease: SNAPPY_EASE }}
-                >
-                  <div className="spotlight-header">
-                    <div>
-                      <div className="spotlight-pills">
-                        <span className="badge">{spotlightTeam.teamCode}</span>
-                        <span className="track-pill">{spotlightTeam.track}</span>
-                        <span
-                          className={`presence-pill ${spotlightTeam.checkedInCount > 0 ? "present" : ""}`}
-                        >
-                          {spotlightTeam.checkedInCount}/
-                          {spotlightTeam.totalMembers} ON SITE
-                        </span>
-                      </div>
-                      <h3>{spotlightTeam.name}</h3>
-                      <small>{spotlightTeam.college}</small>
+              <div
+                ref={spotlightCardRef}
+                key={spotlightTeam.teamCode}
+                className="spotlight-morph-card"
+              >
+                <div className="spotlight-header spotlight-stagger">
+                  {spotlightTeam.teamLogo && (
+                    <img
+                      src={spotlightTeam.teamLogo}
+                      alt={`${spotlightTeam.name} logo`}
+                      className="spotlight-logo"
+                    />
+                  )}
+                  <div>
+                    <div className="spotlight-pills">
+                      <span className="badge">{spotlightTeam.teamCode}</span>
+                      <span className="track-pill">{spotlightTeam.track}</span>
+                      <span
+                        className={`presence-pill ${spotlightTeam.checkedInCount > 0 ? "present" : ""}`}
+                      >
+                        {spotlightTeam.checkedInCount}/
+                        {spotlightTeam.totalMembers} ON SITE
+                      </span>
                     </div>
+                    <h3>{spotlightTeam.name}</h3>
+                    <small>
+                      {spotlightTeam.college}
+                      {spotlightTeam.leader
+                        ? ` · Team Leader: ${spotlightTeam.leader}`
+                        : ""}
+                    </small>
                   </div>
-                  <p className="spotlight-project">
-                    {spotlightTeam.project ||
-                      "Project showcase details loading on team portal."}
-                  </p>
-                  <div className="spotlight-roster">
-                    {spotlightTeam.members.map((m, i) => (
-                      <motion.div
+                </div>
+                <p className="spotlight-project spotlight-stagger">
+                  <FileText size={13} className="inline-ico" />{" "}
+                  {spotlightTeam.project ||
+                    "Project showcase details loading on team portal."}
+                </p>
+                {(spotlightTeam.deck || spotlightTeam.video) && (
+                  <div className="stage-submission-links spotlight-stagger">
+                    {spotlightTeam.deck && (
+                      <a
+                        href={spotlightTeam.deck}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="stage-link-btn"
+                      >
+                        <PresentationChart size={14} /> Presentation Deck{" "}
+                        <ArrowUpRight size={12} />
+                      </a>
+                    )}
+                    {spotlightTeam.video && (
+                      <a
+                        href={spotlightTeam.video}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="stage-link-btn"
+                      >
+                        <VideoCamera size={14} /> Concept Video{" "}
+                        <ArrowUpRight size={12} />
+                      </a>
+                    )}
+                  </div>
+                )}
+                <div className="spotlight-roster">
+                  {spotlightTeam.members.map((m, i) => {
+                    const isLead = m.isLeader || i === 0;
+                    return (
+                      <div
                         key={m.id || i}
-                        layout
-                        className={`spotlight-member ${m.checkedIn ? "is-checked" : ""}`}
+                        className={`spotlight-member spotlight-stagger ${m.checkedIn ? "is-checked" : ""}`}
                       >
                         <span className="member-idx">0{i + 1}</span>
                         <div className="member-copy">
-                          <strong>{m.name}</strong>
+                          <strong>
+                            {m.name}{" "}
+                            {isLead && (
+                              <span className="leader-tag">LEADER</span>
+                            )}
+                          </strong>
                           <small>
                             BTech Year {m.year}
                             {m.serial ? ` · ${m.serial}` : ""}
@@ -1039,11 +1271,11 @@ export function SmartScreen() {
                             "Awaiting gate"
                           )}
                         </span>
-                      </motion.div>
-                    ))}
-                  </div>
-                </motion.div>
-              </AnimatePresence>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
             )}
           </section>
 

@@ -4,11 +4,56 @@ import { fail, take, text } from "./access.js";
 import { invalidate } from "./cache.js";
 import { open, seal } from "./vault.js";
 import { broadcastScreenEvent, SCREEN_CHANNEL } from "./screen-broadcast.js";
+import { resolveStageTeams } from "./screen-teams.js";
 
 export const LEADERBOARD_KEY = "leaderboard:v1";
 const LEADERBOARD_CONTEXT = "leaderboard/v1";
 const MAX_ENTRIES = 250;
 const MAX_POINTS = 1000000;
+
+export function emptyStage() {
+  return {
+    currentTeamId: "",
+    nextTeamId: "",
+    stageNote: "",
+    updatedAt: null,
+  };
+}
+
+export function normalizeStage(raw) {
+  if (!raw || typeof raw !== "object") return emptyStage();
+  return {
+    currentTeamId: text(raw.currentTeamId || "", 64),
+    nextTeamId: text(raw.nextTeamId || "", 64),
+    stageNote: text(raw.stageNote || "", 120),
+    updatedAt: raw.updatedAt ? String(raw.updatedAt) : null,
+  };
+}
+
+export function normalizeCallout(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const title = text(raw.title || "", 100);
+  if (!title) return null;
+  const kind = raw.kind === "team" ? "team" : "participant";
+  return {
+    id: text(raw.id || "", 64) || randomUUID(),
+    kind,
+    title,
+    subtitle: text(raw.subtitle || "", 160),
+    message: text(raw.message || "", 200),
+    teamId: text(raw.teamId || "", 64),
+    memberId: text(raw.memberId || "", 64),
+    memberName: text(raw.memberName || "", 80),
+    teamName: text(raw.teamName || "", 80),
+    teamCode: text(raw.teamCode || "", 32).toUpperCase(),
+    track: text(raw.track || "", 80),
+    createdAt: raw.createdAt ? String(raw.createdAt) : new Date().toISOString(),
+  };
+}
+
+function withoutStageScore(team) {
+  return team ? { ...team, points: null, rank: null } : null;
+}
 
 export function roundPoints(value) {
   return Math.round(value * 100) / 100;
@@ -52,6 +97,7 @@ export function rankLeaderboard(rawEntries) {
         track: String(e.track || "").trim(),
         project: String(e.project || "").trim(),
         teamCode: String(e.teamCode || "").trim(),
+        teamId: String(e.teamId || "").trim(),
         createdAt: String(e.createdAt || ""),
         updatedAt: String(e.updatedAt || ""),
         pointsUpdatedAt: String(e.pointsUpdatedAt || e.createdAt || ""),
@@ -111,12 +157,21 @@ export async function readLeaderboardDoc() {
       .maybeSingle(),
   );
   if (!row) {
-    return { entries: [], revision: "", updatedAt: null, locked: false };
+    return {
+      entries: [],
+      stage: emptyStage(),
+      callout: null,
+      revision: "",
+      updatedAt: null,
+      locked: false,
+    };
   }
   const saved = open(row.payload, LEADERBOARD_CONTEXT);
   const entries = rankLeaderboard(saved?.entries || []);
   return {
     entries,
+    stage: normalizeStage(saved?.stage),
+    callout: normalizeCallout(saved?.callout),
     revision: row.revision || "",
     updatedAt: saved?.updatedAt || null,
     locked: saved?.locked === true,
@@ -125,8 +180,20 @@ export async function readLeaderboardDoc() {
 
 export async function getPublicLeaderboard() {
   const doc = await readLeaderboardDoc();
+  const resolved = await resolveStageTeams(doc.stage, doc.entries).catch(() => ({
+    currentTeam: null,
+    nextTeam: null,
+  }));
   return {
     entries: doc.locked ? [] : doc.entries,
+    stage: doc.stage,
+    callout: doc.callout,
+    currentTeam: doc.locked
+      ? withoutStageScore(resolved.currentTeam)
+      : resolved.currentTeam,
+    nextTeam: doc.locked
+      ? withoutStageScore(resolved.nextTeam)
+      : resolved.nextTeam,
     updatedAt: doc.updatedAt,
     revision: doc.revision,
     locked: doc.locked,
@@ -141,17 +208,36 @@ export async function getPublicLeaderboard() {
 export async function mutateLeaderboard(mutator) {
   for (let attempt = 0; attempt < 3; attempt++) {
     const current = await readLeaderboardDoc();
-    const result = mutator(current.entries.map((e) => ({ ...e })), current);
-    const nextEntries = rankLeaderboard(result.entries);
-    const locked =
-      typeof result.locked === "boolean" ? result.locked : current.locked;
+    const result = mutator(
+      current.entries.map((e) => ({ ...e })),
+      current,
+    );
+    const nextEntries = rankLeaderboard(
+      result.entries !== undefined ? result.entries : current.entries,
+    );
     if (nextEntries.length > MAX_ENTRIES) {
       fail(400, `Leaderboard supports up to ${MAX_ENTRIES} teams.`);
     }
+    const nextStage = normalizeStage(
+      result.stage !== undefined ? result.stage : current.stage,
+    );
+    const nextCallout =
+      result.callout !== undefined
+        ? normalizeCallout(result.callout)
+        : current.callout;
+    const locked =
+      typeof result.locked === "boolean" ? result.locked : current.locked;
+
     const now = new Date().toISOString();
     const nextRevision = randomUUID();
     const payload = seal(
-      { entries: nextEntries, updatedAt: now, locked },
+      {
+        entries: nextEntries,
+        stage: nextStage,
+        callout: nextCallout,
+        updatedAt: now,
+        locked,
+      },
       LEADERBOARD_CONTEXT,
     );
 
@@ -180,16 +266,50 @@ export async function mutateLeaderboard(mutator) {
     invalidate("screen:snapshot");
     invalidate("event:meta");
 
-    const serializedSize = Buffer.byteLength(JSON.stringify(nextEntries));
-    await broadcastScreenEvent("leaderboard", {
+    const resolved = await resolveStageTeams(nextStage, nextEntries).catch(() => ({
+      currentTeam: null,
+      nextTeam: null,
+    }));
+
+    const wsPayload = {
       updatedAt: now,
       revision: nextRevision,
       locked,
-      entries: locked ? [] : serializedSize < 64000 ? nextEntries : null,
-    });
+      entries: locked ? [] : nextEntries,
+      stage: nextStage,
+      callout: nextCallout,
+      currentTeam: locked
+        ? withoutStageScore(resolved.currentTeam)
+        : resolved.currentTeam,
+      nextTeam: locked
+        ? withoutStageScore(resolved.nextTeam)
+        : resolved.nextTeam,
+    };
+    const serializedSize = Buffer.byteLength(JSON.stringify(wsPayload));
+    await broadcastScreenEvent(
+      "leaderboard",
+      serializedSize < 56000
+        ? wsPayload
+        : {
+            updatedAt: now,
+            revision: nextRevision,
+            locked,
+            entries: null,
+            stage: nextStage,
+            callout: nextCallout,
+          },
+    );
 
     return {
       entries: nextEntries,
+      stage: nextStage,
+      callout: nextCallout,
+      currentTeam: locked
+        ? withoutStageScore(resolved.currentTeam)
+        : resolved.currentTeam,
+      nextTeam: locked
+        ? withoutStageScore(resolved.nextTeam)
+        : resolved.nextTeam,
       updatedAt: now,
       revision: nextRevision,
       locked,

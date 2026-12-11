@@ -1,19 +1,21 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import gsap from "gsap";
 import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 import {
-  Activity,
-  Award,
-  ChevronDown,
-  ChevronUp,
+  Broadcast as Radio,
+  CaretDown as ChevronDown,
+  CaretUp as ChevronUp,
   Crown,
-  Radio,
-  Search,
-  Sparkles,
+  MagnifyingGlass as Search,
+  Medal as Award,
+  Pulse as Activity,
+  Sparkle as Sparkles,
+  TrendUp as TrendingUp,
   Trophy,
-  TrendingUp,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import type { LeaderboardEntry, LeaderboardPayload, Track } from "../lib/client";
 import { useLiveLeaderboard } from "../lib/useLiveLeaderboard";
+import { StageShowcase } from "./StageShowcase";
 import { Empty, ErrorLine } from "./UI";
 import "./leaderboard.css";
 
@@ -49,11 +51,84 @@ export function LiveLeaderboard({
   compact?: boolean;
   onLockChange?: (locked: boolean) => void;
 }) {
-  const { entries, locked, updatedAt, loading, err, socketState, deltas, refresh } =
-    useLiveLeaderboard(initial);
+  const {
+    entries,
+    locked,
+    stage,
+    callout,
+    currentTeam,
+    nextTeam,
+    updatedAt,
+    loading,
+    err,
+    socketState,
+    deltas,
+    pulseId,
+    refresh,
+  } = useLiveLeaderboard(initial);
   const [query, setQuery] = useState("");
   const [trackFilter, setTrackFilter] = useState("all");
   const [showAll, setShowAll] = useState(false);
+  const boardRef = useRef<HTMLDivElement>(null);
+
+  const hasEntries = entries.length > 0;
+  useEffect(() => {
+    const el = boardRef.current;
+    if (!el || !hasEntries) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const ctx = gsap.context(() => {
+      gsap.fromTo(
+        el,
+        {
+          opacity: 0,
+          clipPath: "inset(0 0 100% 0 round 6px)",
+          transformOrigin: "50% 0%",
+        },
+        {
+          opacity: 1,
+          clipPath: "inset(0 0 0% 0 round 6px)",
+          duration: 0.65,
+          ease: "expo.out",
+          clearProps: "clipPath",
+        },
+      );
+      gsap.fromTo(
+        el.querySelectorAll(".lb-row"),
+        { opacity: 0, x: -12 },
+        {
+          opacity: 1,
+          x: 0,
+          duration: 0.42,
+          stagger: 0.035,
+          ease: "power3.out",
+          clearProps: "transform",
+        },
+      );
+    }, el);
+    return () => ctx.revert();
+  }, [hasEntries]);
+
+  useEffect(() => {
+    const el = boardRef.current;
+    if (!el || !pulseId) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const bumped = el.querySelectorAll(".lb-row.is-bumped");
+    if (!bumped.length) return;
+    const ctx = gsap.context(() => {
+      gsap.fromTo(
+        bumped,
+        { scale: 1.018, transformOrigin: "0% 50%" },
+        {
+          scale: 1,
+          duration: 0.55,
+          stagger: 0.04,
+          ease: "elastic.out(1, 0.7)",
+          clearProps: "transform",
+        },
+      );
+    }, el);
+    return () => ctx.revert();
+  }, [pulseId]);
 
   const trackOptions = useMemo(() => {
     const set = new Set<string>();
@@ -64,6 +139,7 @@ export function LiveLeaderboard({
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
+    const compactQ = q.replace(/[\s-]+/g, "");
     return entries.filter((e) => {
       if (trackFilter !== "all" && e.track !== trackFilter) return false;
       if (!q) return true;
@@ -71,7 +147,8 @@ export function LiveLeaderboard({
         e.teamName.toLowerCase().includes(q) ||
         e.track.toLowerCase().includes(q) ||
         e.project.toLowerCase().includes(q) ||
-        e.teamCode.toLowerCase().includes(q)
+        e.teamCode.toLowerCase().includes(q) ||
+        e.teamCode.toLowerCase().replace(/[\s-]+/g, "").includes(compactQ)
       );
     });
   }, [entries, query, trackFilter]);
@@ -127,6 +204,13 @@ export function LiveLeaderboard({
         </div>
 
         {err && <ErrorLine error={err} />}
+
+        <StageShowcase
+          stage={stage}
+          callout={callout}
+          currentTeam={currentTeam}
+          nextTeam={nextTeam}
+        />
 
         {topLeaders.length > 0 && (
           <div className="lb-podium-strip" aria-label="Top ranked teams">
@@ -207,7 +291,12 @@ export function LiveLeaderboard({
             Try clearing your search or selecting another track filter.
           </Empty>
         ) : (
-          <div className="lb-board" role="region" aria-label="Live team standings">
+          <div
+            ref={boardRef}
+            className="lb-board"
+            role="region"
+            aria-label="Live team standings"
+          >
             <div className="lb-head-row" aria-hidden="true">
               <span>RANK</span>
               <span>TEAM</span>

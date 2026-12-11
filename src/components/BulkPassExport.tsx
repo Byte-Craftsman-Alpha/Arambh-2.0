@@ -1,15 +1,15 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUpRight,
-  Download,
-  FileBadge,
+  DownloadSimple as Download,
+  Certificate as FileBadge,
   Image as ImageIcon,
-  RefreshCw,
-  Search,
+  ArrowsClockwise as RefreshCw,
+  MagnifyingGlass as Search,
   Ticket,
-  UsersRound,
+  UsersThree as UsersRound,
   X,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import { api, msg, runPool } from "../lib/client";
 import type { Team } from "../lib/client";
 import { paint, printPng } from "../lib/credentialCanvas";

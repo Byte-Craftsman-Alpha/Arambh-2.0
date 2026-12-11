@@ -8,6 +8,9 @@ import { DEMO_ID } from "./portal-session.js";
 // Historical signed PDFs are untouched, but no longer confer a current award.
 export const awardTitles = Object.freeze({
   participation: "Certificate of Participation",
+  first_place: "Certificate of Achievement — First Place",
+  second_place: "Certificate of Achievement — Second Place",
+  third_place: "Certificate of Achievement — Third Place",
   appreciation: "Certificate of Appreciation",
   merit: "Certificate of Merit",
 });

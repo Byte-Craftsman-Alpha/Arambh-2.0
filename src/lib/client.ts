@@ -109,6 +109,53 @@ export type Post = {
   created_at: string;
 };
 export type Result = { rank: number; team: string; project: string };
+export type StageMember = {
+  id: string;
+  name: string;
+  year: string;
+  serial: string;
+  isLeader?: boolean;
+  checkedIn: string | null;
+};
+export type StageTeamDetail = {
+  teamId: string;
+  teamCode: string;
+  name: string;
+  college: string;
+  track: string;
+  status: string;
+  project: string;
+  deck: string;
+  video: string;
+  teamLogo: string;
+  leader: string;
+  members: StageMember[];
+  checkedInCount: number;
+  totalMembers: number;
+  latestCheckinAt: string | null;
+  points: number | null;
+  rank: number | null;
+};
+export type StageState = {
+  currentTeamId: string;
+  nextTeamId: string;
+  stageNote: string;
+  updatedAt: string | null;
+};
+export type StageCallout = {
+  id: string;
+  kind: "team" | "participant";
+  title: string;
+  subtitle: string;
+  message: string;
+  teamId: string;
+  memberId: string;
+  memberName: string;
+  teamName: string;
+  teamCode: string;
+  track: string;
+  createdAt: string;
+};
 export type LeaderboardEntry = {
   id: string;
   teamName: string;
@@ -116,6 +163,7 @@ export type LeaderboardEntry = {
   track: string;
   project: string;
   teamCode: string;
+  teamId?: string;
   rank: number;
   tied: boolean;
   createdAt: string;
@@ -129,6 +177,10 @@ export type LeaderboardRealtimeConfig = {
 };
 export type LeaderboardPayload = {
   entries: LeaderboardEntry[];
+  stage?: StageState;
+  callout?: StageCallout | null;
+  currentTeam?: StageTeamDetail | null;
+  nextTeam?: StageTeamDetail | null;
   updatedAt: string | null;
   revision: string;
   locked?: boolean;
@@ -175,6 +227,14 @@ export type Hub = {
   results: Result[];
   leaderboard?: LeaderboardPayload;
 };
+export type TeamEditScope = "none" | "leader" | "all";
+export type DeckFile = {
+  filename: string;
+  size: number;
+  mime: string;
+  url: string;
+  updatedAt?: string;
+};
 export type Team = {
   user_id: string;
   team_code: string;
@@ -184,11 +244,14 @@ export type Team = {
   track_id: number;
   project: string;
   deck: string;
+  deck_file?: DeckFile | null;
   video: string;
   status: string;
   can_edit?: boolean | null;
+  team_unlocked?: boolean;
   can_modify?: boolean;
   is_leader?: boolean;
+  edit_scope?: TeamEditScope;
   team_logo?: string;
   members: { name: string; year: string; id?:string;username?:string }[];
 };

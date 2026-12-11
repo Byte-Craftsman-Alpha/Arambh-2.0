@@ -1,25 +1,45 @@
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import {
-  Edit3,
-  LockKeyhole,
-  LockKeyholeOpen,
+  ArrowCounterClockwise as RotateCcw,
+  Broadcast as Radio,
+  FloppyDisk as Save,
+  LockKey as LockKeyhole,
+  LockKeyOpen as LockKeyholeOpen,
+  MagnifyingGlass as Search,
+  Megaphone,
+  PencilSimple as Edit3,
   Plus,
-  Radio,
-  RotateCcw,
-  Save,
-  Search,
-  Trash2,
+  PresentationChart,
+  SkipForward,
+  Trash as Trash2,
   Trophy,
-} from "lucide-react";
+  X,
+} from "@phosphor-icons/react";
 import { api, msg, notifyLeaderboardUpdate } from "../lib/client";
 import type {
   Hub,
   LeaderboardEntry,
   LeaderboardPayload,
+  StageCallout,
+  StageState,
   Team,
 } from "../lib/client";
 import { Empty, ErrorLine, Load, Modal } from "./UI";
 import "./leaderboard.css";
+
+const EMPTY_STAGE: StageState = {
+  currentTeamId: "",
+  nextTeamId: "",
+  stageNote: "",
+  updatedAt: null,
+};
+
+const CALLOUT_PRESETS = [
+  "Report to Main Stage Desk immediately",
+  "On Deck — Standby near stage with laptop & HDMI",
+  "Judge Q&A active — Please take the mic",
+  "Verification / Submission check at organizer desk",
+];
 
 function formatPoints(pts: number) {
   return Number.isInteger(pts) ? String(pts) : pts.toFixed(2).replace(/\.?0+$/, "");
@@ -82,6 +102,12 @@ export function LeaderboardAdmin({
   const [entries, setEntries] = useState<LeaderboardEntry[]>(
     () => data.leaderboard?.entries || [],
   );
+  const [stage, setStage] = useState<StageState>(
+    () => data.leaderboard?.stage || EMPTY_STAGE,
+  );
+  const [activeCallout, setActiveCallout] = useState<StageCallout | null>(
+    () => data.leaderboard?.callout || null,
+  );
   const [loading, setLoading] = useState(true);
   const [locked, setLocked] = useState(data.leaderboard?.locked === true);
   const [lockBusy, setLockBusy] = useState(false);
@@ -90,6 +116,24 @@ export function LeaderboardAdmin({
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [query, setQuery] = useState("");
+
+  // Stage control form state
+  const [draftCurrentId, setDraftCurrentId] = useState(
+    () => data.leaderboard?.stage?.currentTeamId || "",
+  );
+  const [draftNextId, setDraftNextId] = useState(
+    () => data.leaderboard?.stage?.nextTeamId || "",
+  );
+  const [draftStageNote, setDraftStageNote] = useState(
+    () => data.leaderboard?.stage?.stageNote || "",
+  );
+  const [stageBusy, setStageBusy] = useState(false);
+
+  // Callout broadcast state
+  const [calloutTeamId, setCalloutTeamId] = useState("");
+  const [calloutMemberId, setCalloutMemberId] = useState("");
+  const [calloutMessage, setCalloutMessage] = useState(CALLOUT_PRESETS[0]);
+  const [calloutBusy, setCalloutBusy] = useState(false);
 
   // Add form state
   const [teamName, setTeamName] = useState("");
@@ -118,10 +162,15 @@ export function LeaderboardAdmin({
     let active = true;
     (api("leaderboard?admin=1") as Promise<LeaderboardPayload>)
       .then((res) => {
-        if (active) {
-          setEntries(res.entries || []);
-          setLocked(res.locked === true);
-        }
+        if (!active) return;
+        setEntries(res.entries || []);
+        setLocked(res.locked === true);
+        const nextStage = res.stage || EMPTY_STAGE;
+        setStage(nextStage);
+        setDraftCurrentId(nextStage.currentTeamId || "");
+        setDraftNextId(nextStage.nextTeamId || "");
+        setDraftStageNote(nextStage.stageNote || "");
+        setActiveCallout(res.callout || null);
       })
       .catch((e) => {
         if (active) setError(msg(e));
@@ -137,6 +186,15 @@ export function LeaderboardAdmin({
   const syncAfterMutation = (res: LeaderboardPayload) => {
     setEntries(res.entries || []);
     setLocked(res.locked === true);
+    if (res.stage) {
+      setStage(res.stage);
+      setDraftCurrentId(res.stage.currentTeamId || "");
+      setDraftNextId(res.stage.nextTeamId || "");
+      setDraftStageNote(res.stage.stageNote || "");
+    }
+    if (res.callout !== undefined) {
+      setActiveCallout(res.callout);
+    }
     notifyLeaderboardUpdate({
       ...res,
       entries: res.locked ? [] : res.entries,
@@ -163,6 +221,140 @@ export function LeaderboardAdmin({
       setError(msg(err));
     } finally {
       setLockBusy(false);
+    }
+  };
+
+  const stageTeamChoices = useMemo(() => {
+    const items = teams.map((t) => ({
+      id: t.user_id,
+      name: t.name,
+      code: t.team_code || "",
+      track: data.tracks.find((tr) => tr.id === t.track_id)?.title || "",
+      leader: t.members?.[0]?.name || "",
+      memberCount: t.members?.length || 0,
+    }));
+    const knownCodes = new Set(items.map((i) => i.code.toUpperCase()).filter(Boolean));
+    const knownNames = new Set(items.map((i) => i.name.toLowerCase()));
+    for (const e of entries) {
+      if (e.teamId && items.some((i) => i.id === e.teamId)) continue;
+      if (e.teamCode && knownCodes.has(e.teamCode.toUpperCase())) continue;
+      if (knownNames.has(e.teamName.toLowerCase())) continue;
+      items.push({
+        id: e.id,
+        name: e.teamName,
+        code: e.teamCode || "",
+        track: e.track || "",
+        leader: "",
+        memberCount: 0,
+      });
+    }
+    return items.sort((a, b) => a.name.localeCompare(b.name));
+  }, [teams, entries, data.tracks]);
+
+  const calloutTeamObj = useMemo(
+    () => teams.find((t) => t.user_id === calloutTeamId) || null,
+    [teams, calloutTeamId],
+  );
+
+  const saveStage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError("");
+    setNote("");
+    setStageBusy(true);
+    try {
+      const res = (await api("leaderboard", "PUT", {
+        action: "stage",
+        currentTeamId: draftCurrentId,
+        nextTeamId: draftNextId,
+        stageNote: draftStageNote.trim(),
+      })) as LeaderboardPayload;
+      syncAfterMutation(res);
+      setNote("Live presenting & next callout team broadcast to display.");
+    } catch (err) {
+      setError(msg(err));
+    } finally {
+      setStageBusy(false);
+    }
+  };
+
+  const advanceStage = async () => {
+    setError("");
+    setNote("");
+    setStageBusy(true);
+    try {
+      const res = (await api("leaderboard", "PUT", {
+        action: "advance",
+        nextTeamId: "",
+        stageNote: draftStageNote.trim(),
+      })) as LeaderboardPayload;
+      syncAfterMutation(res);
+      setNote("Promoted Next Team to Now Presenting live.");
+    } catch (err) {
+      setError(msg(err));
+    } finally {
+      setStageBusy(false);
+    }
+  };
+
+  const sendCallout = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError("");
+    setNote("");
+    const choice = stageTeamChoices.find((c) => c.id === calloutTeamId);
+    const regTeam = teams.find((t) => t.user_id === calloutTeamId);
+    const memberIdx =
+      regTeam && calloutMemberId
+        ? regTeam.members.findIndex((m, idx) => (m.id || `${regTeam.user_id}:m:${idx}`) === calloutMemberId)
+        : -1;
+    const pickedMember =
+      regTeam && memberIdx >= 0 ? regTeam.members[memberIdx] : null;
+    if (!choice && !regTeam) {
+      setError("Select a team for the live callout.");
+      return;
+    }
+    setCalloutBusy(true);
+    try {
+      const isParticipant = Boolean(pickedMember);
+      const res = (await api("leaderboard", "PUT", {
+        action: "callout",
+        kind: isParticipant ? "participant" : "team",
+        teamId: regTeam?.user_id || "",
+        memberId: pickedMember ? pickedMember.id || `${regTeam!.user_id}:m:${memberIdx}` : "",
+        memberName: pickedMember?.name || "",
+        teamName: regTeam?.name || choice?.name || "",
+        teamCode: regTeam?.team_code || choice?.code || "",
+        track: regTeam
+          ? data.tracks.find((tr) => tr.id === regTeam.track_id)?.title || ""
+          : choice?.track || "",
+        message: calloutMessage.trim(),
+      })) as LeaderboardPayload;
+      syncAfterMutation(res);
+      setNote(
+        isParticipant
+          ? `Live callout broadcast for ${pickedMember!.name}.`
+          : `Live team callout broadcast for ${regTeam?.name || choice?.name}.`,
+      );
+    } catch (err) {
+      setError(msg(err));
+    } finally {
+      setCalloutBusy(false);
+    }
+  };
+
+  const clearCallout = async () => {
+    setError("");
+    setNote("");
+    setCalloutBusy(true);
+    try {
+      const res = (await api("leaderboard", "PUT", {
+        action: "clear_callout",
+      })) as LeaderboardPayload;
+      syncAfterMutation(res);
+      setNote("Cleared active callout banner.");
+    } catch (err) {
+      setError(msg(err));
+    } finally {
+      setCalloutBusy(false);
     }
   };
 
@@ -228,8 +420,14 @@ export function LeaderboardAdmin({
 
     setAdding(true);
     try {
+      const matchedTeam = teams.find(
+        (t) =>
+          t.user_id === prefillId ||
+          t.name.trim().toLowerCase() === trimmed.toLowerCase(),
+      );
       const res = (await api("leaderboard", "POST", {
         teamName: trimmed,
+        teamId: matchedTeam?.user_id || "",
         points: Math.round(pts * 100) / 100,
         track: track.trim(),
         teamCode: teamCode.trim(),
@@ -410,6 +608,175 @@ export function LeaderboardAdmin({
         <span>
           <Trophy size={14} /> Auto-ranked by points
         </span>
+      </div>
+
+      <div className="lb-stage-admin-grid">
+        <form className="form-panel" onSubmit={saveStage}>
+          <div className="panel-title">
+            <PresentationChart size={18} />
+            <h3>Stage presenting &amp; next callout</h3>
+          </div>
+          <p className="small">
+            Set who is presenting right now and which team is called next on deck. Live display and leaderboard update over WebSocket.
+          </p>
+          <div className="lb-stage-selects">
+            <label>
+              Now presenting team
+              <select
+                value={draftCurrentId}
+                onChange={(e) => setDraftCurrentId(e.target.value)}
+              >
+                <option value="">None (Standby)</option>
+                {stageTeamChoices.map((c) => (
+                  <option key={`cur-${c.id}`} value={c.id}>
+                    {c.name}
+                    {c.code ? ` (${c.code})` : ""}
+                    {c.leader ? ` · Lead: ${c.leader}` : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Next team callout (On deck)
+              <select
+                value={draftNextId}
+                onChange={(e) => setDraftNextId(e.target.value)}
+              >
+                <option value="">None queued</option>
+                {stageTeamChoices.map((c) => (
+                  <option key={`next-${c.id}`} value={c.id}>
+                    {c.name}
+                    {c.code ? ` (${c.code})` : ""}
+                    {c.leader ? ` · Lead: ${c.leader}` : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <label>
+            Stage cue / round status <small>(OPTIONAL)</small>
+            <input
+              maxLength={120}
+              value={draftStageNote}
+              onChange={(e) => setDraftStageNote(e.target.value)}
+              placeholder="e.g. Track Pitch · 5 min demo + Q&A"
+            />
+          </label>
+          <div className="actions">
+            <button
+              type="submit"
+              className="btn primary"
+              disabled={stageBusy}
+            >
+              <Radio size={15} /> {stageBusy ? "Broadcasting…" : "Broadcast stage"}
+            </button>
+            {stage.nextTeamId && (
+              <button
+                type="button"
+                className="btn"
+                disabled={stageBusy}
+                onClick={() => void advanceStage()}
+              >
+                <SkipForward size={15} /> Call next to stage
+              </button>
+            )}
+          </div>
+        </form>
+
+        <form className="form-panel" onSubmit={sendCallout}>
+          <div className="panel-title">
+            <Megaphone size={18} />
+            <h3>Participant &amp; team callout</h3>
+          </div>
+          <p className="small">
+            Call an individual participant or squad to the stage with an instant animated WebSocket alert on the public screens.
+          </p>
+          <div className="lb-stage-selects">
+            <label>
+              Select team
+              <select
+                value={calloutTeamId}
+                onChange={(e) => {
+                  setCalloutTeamId(e.target.value);
+                  setCalloutMemberId("");
+                }}
+              >
+                <option value="">Choose team…</option>
+                {stageTeamChoices.map((c) => (
+                  <option key={`call-${c.id}`} value={c.id}>
+                    {c.name}
+                    {c.code ? ` (${c.code})` : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Participant <small>(OR WHOLE TEAM)</small>
+              <select
+                value={calloutMemberId}
+                onChange={(e) => setCalloutMemberId(e.target.value)}
+                disabled={!calloutTeamObj || !calloutTeamObj.members?.length}
+              >
+                <option value="">Whole team callout</option>
+                {calloutTeamObj?.members.map((m, idx) => (
+                  <option
+                    key={m.id || `${calloutTeamObj.user_id}:m:${idx}`}
+                    value={m.id || `${calloutTeamObj.user_id}:m:${idx}`}
+                  >
+                    {m.name} {idx === 0 ? "(Team Leader)" : `(Year ${m.year})`}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <label>
+            Callout instruction
+            <input
+              maxLength={200}
+              value={calloutMessage}
+              onChange={(e) => setCalloutMessage(e.target.value)}
+              placeholder="Instruction shown on screen"
+            />
+          </label>
+          <div className="lb-preset-row">
+            {CALLOUT_PRESETS.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                className="lb-preset-chip"
+                onClick={() => setCalloutMessage(preset)}
+              >
+                {preset}
+              </button>
+            ))}
+          </div>
+          <div className="actions">
+            <button
+              type="submit"
+              className="btn primary"
+              disabled={calloutBusy || !calloutTeamId}
+            >
+              <Megaphone size={15} /> {calloutBusy ? "Sending…" : "Broadcast callout"}
+            </button>
+            {activeCallout && (
+              <button
+                type="button"
+                className="btn"
+                disabled={calloutBusy}
+                onClick={() => void clearCallout()}
+              >
+                <X size={15} /> Dismiss callout
+              </button>
+            )}
+          </div>
+          {activeCallout && (
+            <div className="lb-active-callout-mini">
+              <span>LIVE CALLOUT:</span>{" "}
+              <strong>{activeCallout.title}</strong>
+              {activeCallout.subtitle ? ` — ${activeCallout.subtitle}` : ""}
+            </div>
+          )}
+        </form>
       </div>
 
       <form className="form-panel" onSubmit={handleAdd}>

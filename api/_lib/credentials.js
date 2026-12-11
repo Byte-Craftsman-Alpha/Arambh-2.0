@@ -141,16 +141,16 @@ export function defaults(kind) {
     // Verification ID / design proof band inside the printed frame; configurable in studio.
     footer: pass
       ? layer(54, 566, 17, '#bfb0ab', 'Plex', 830, { align: 'left' })
-      : layer(106, 1155, 18, '#c5b9b3', 'Plex', 1150, { align: 'left' }),
+      : layer(176, 1177, 15, '#1e293b', 'Plex', 650, { align: 'left' }),
     qr: {
-      x: Math.min(w - size, coord("X", pass ? 704 : 1454, w)),
-      y: Math.min(h - size, coord("Y", pass ? 274 : 813, h)),
-      size,
+      x: Math.min(w - size, coord("X", pass ? 704 : 93, w)),
+      y: Math.min(h - size, coord("Y", pass ? 274 : 720, h)),
+      size: pass ? size : Math.min(size, 162),
       visible: true,
     },
     logo: pass
       ? { x: 820, y: 54, size: 136, visible: false }
-      : { x: 1454, y: 120, size: 180, visible: false },
+      : { x: 100, y: 530, size: 148, visible: true },
     fields: pass
       ? {
           name: layer(65, 326, 60, "#1c1113", "Serif", 565, { align: "left" }),
@@ -160,13 +160,29 @@ export function defaults(kind) {
           award: layer(54, 249, 18, "#d8cdc5", "Plex", 580, { align: "left" }),
         }
       : {
-          name: layer(131, 535, 91, "#f3675e", "Serif", 1520, { align: "center" }),
-          team: layer(191, 665, 38, "#d5cec8", "Serif", 1400, { align: "center" }),
-          teamId: layer(188, 731, 19, "#afa6a1", "Plex", 670, { align: "right" }),
-          username: layer(925, 731, 19, "#afa6a1", "Plex", 660, { align: "left" }),
-          award: layer(191, 348, 48, "#f0e9df", "Serif", 1400, { align: "center" }),
+          name: layer(331, 404, 70, "#152b3c", "Serif", 1120, { align: "center" }),
+          team: layer(331, 916, 24, "#14532d", "Space", 1120, { align: "center" }),
+          teamId: layer(340, 946, 17, "#475569", "Plex", 530, { align: "right" }),
+          username: layer(910, 946, 17, "#475569", "Plex", 530, { align: "left" }),
+          award: layer(331, 274, 42, "#152b3c", "Space", 1120, { align: "center", visible: false }),
         },
-    customFields: [],
+    customFields: pass
+      ? []
+      : [
+          {
+            id: "issue_date",
+            mode: "dynamic",
+            source: "credential.issued",
+            x: 982,
+            y: 1177,
+            size: 15,
+            width: 220,
+            font: "Plex",
+            color: "#1e293b",
+            align: "left",
+            visible: true,
+          },
+        ],
   };
 }
 function validateFieldLayer(f, width, height, label) {
@@ -402,7 +418,7 @@ export function viewDesign(kind, d) {
     custom: !!d.asset,
     background: d.asset
       ? "/api/designs?image=" + kind + "&v=" + encodeURIComponent(d.revision)
-      : "/art/" + kind + "-template.jpg?print=3",
+      : "/art/" + kind + "-template.jpg?print=4",
   };
 }
 export function createPassRecord(d, checkedIn = null) {
@@ -432,6 +448,12 @@ function readStatic(filePath) {
   }
   return p;
 }
+export function certificateArtFile(awardType) {
+  if (awardType === "first_place") return "certificate-1st.jpg";
+  if (awardType === "second_place") return "certificate-2nd.jpg";
+  if (awardType === "third_place") return "certificate-3rd.jpg";
+  return "certificate-template.jpg";
+}
 async function art(kind, d) {
   if (d.asset) {
     return cached("asset:" + d.asset, 120000, async () => {
@@ -442,7 +464,11 @@ async function art(kind, d) {
       );
     });
   }
-  return readStatic(join(assetRoot(), "art", kind + "-template.jpg"));
+  const file =
+    kind === "certificate"
+      ? certificateArtFile(d.awardType)
+      : kind + "-template.jpg";
+  return readStatic(join(assetRoot(), "art", file));
 }
 export const backgroundBytes = art;
 export const teamLogoKey = (teamId) => "team-logo:" + teamId;

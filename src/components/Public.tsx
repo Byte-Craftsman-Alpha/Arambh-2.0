@@ -1,29 +1,51 @@
 import { useState, useEffect } from "react";
+import { motion, MotionConfig } from "framer-motion";
 import {
   ArrowUpRight,
   ArrowRight,
-  CalendarDays,
-  UsersRound,
+  CalendarBlank as CalendarDays,
+  UsersThree as UsersRound,
   MapPin,
   Ticket,
   BookOpen,
   Flag,
-  ExternalLink,
+  ArrowSquareOut as ExternalLink,
   ShieldCheck,
-  CheckCircle2,
+  CheckCircle as CheckCircle2,
   Trophy,
   FileText,
   Copy,
   Check,
-  Radio,
+  Broadcast as Radio,
   Hexagon,
-  Layers3,
-} from "lucide-react";
+  Stack as Layers3,
+} from "@phosphor-icons/react";
 import { api, go, msg } from "../lib/client";
 import type { Hub, Track, Post } from "../lib/client";
 import { Modal, SectionHead, External, Empty, ErrorLine } from "./UI";
-import { SlingPortal } from "./UniverseMotion";
+import { SlingPortal, KineticWords } from "./UniverseMotion";
+import { captureZoomOrigin } from "../lib/motionUtils";
 import { LiveLeaderboard } from "./LiveLeaderboard";
+
+/** Postel's Law: liberally normalize pasted certificate IDs, URLs, or bare 20-char hex tokens. */
+function normalizeCertCode(raw: string): string {
+  let v = raw.trim();
+  if (!v) return "";
+  try {
+    if (v.includes("code=")) {
+      const idx = v.indexOf("?");
+      const qs = idx >= 0 ? v.slice(idx + 1) : v;
+      const extracted = new URLSearchParams(qs).get("code");
+      if (extracted) v = extracted.trim();
+    }
+  } catch {
+    // Fallback to raw trimmed value
+  }
+  v = v.toUpperCase().replace(/\s+/g, "");
+  if (/^AR2[_:\s]/.test(v)) v = "AR2-" + v.slice(4);
+  if (/^[A-F0-9]{20}$/.test(v)) v = "AR2-" + v;
+  return v.slice(0, 80);
+}
 export function TrackCards({
   data,
   open,
@@ -37,7 +59,10 @@ export function TrackCards({
         <button
           className={"track-card tone-" + t.color}
           key={t.id}
-          onClick={() => open(t)}
+          onClick={(e) => {
+            captureZoomOrigin(e.currentTarget);
+            open(t);
+          }}
         >
           <div className="card-art">
             <img src={t.image} alt={t.title + " — Avengers: Doomsday film still, © Marvel Studios"} />
@@ -193,7 +218,9 @@ export function Home({
             <div className="edition">
               <span /> THE DOOMSDAY PROTOCOL
             </div>
-            <h2>{e.tagline}</h2>
+            <h2>
+              <KineticWords text={e.tagline} staggerMs={30} />
+            </h2>
             <p>{e.description}</p>
             <div className="hero-actions">
               <button className="btn primary" onClick={()=>go('portal')}>
@@ -264,7 +291,7 @@ export function Home({
           onLockChange={setLeaderboardLocked}
         />
       </section>
-      <section className="section">
+      <section className="section" id="tracks-section">
         <SectionHead
           n="01"
           kicker="MISSION SELECT"
@@ -277,7 +304,7 @@ export function Home({
         />
         <TrackCards data={data.tracks} open={track} />
       </section>
-      <section className="section">
+      <section className="section" id="timeline-section">
         <SectionHead
           n="02"
           kicker="OPERATION SEQUENCE"
@@ -327,22 +354,34 @@ export function Community({
     }
   }
   return (
-    <>
+    <MotionConfig reducedMotion="user">
       {!compact && (
-        <div className="tab-bar">
+        <div className="tab-bar" role="tablist" aria-label="Filter transmissions">
           {["All", "Social", "Article", "Media"].map((t) => (
             <button
               key={t}
+              role="tab"
+              aria-selected={tab === t}
               className={tab === t ? "selected" : ""}
               onClick={() => setTab(t)}
             >
-              {t === "All"
-                ? "All transmissions"
-                : t === "Social"
-                  ? "Social posts"
-                  : t === "Article"
-                    ? "Articles"
-                    : "Media gallery"}
+              {tab === t && (
+                <motion.span
+                  layoutId="community-tab-pill"
+                  className="tab-liquid-pill"
+                  transition={{ type: "spring", stiffness: 420, damping: 32 }}
+                  aria-hidden="true"
+                />
+              )}
+              <span className="tab-label">
+                {t === "All"
+                  ? "All transmissions"
+                  : t === "Social"
+                    ? "Social posts"
+                    : t === "Article"
+                      ? "Articles"
+                      : "Media gallery"}
+              </span>
             </button>
           ))}
         </div>
@@ -352,7 +391,8 @@ export function Community({
           <button
             className="post-card"
             key={p.id}
-            onClick={() => {
+            onClick={(e) => {
+              captureZoomOrigin(e.currentTarget);
               setView(p);
               setCopied(false);
               setErr("");
@@ -412,7 +452,7 @@ export function Community({
           <ErrorLine error={err} />
         </Modal>
       )}
-    </>
+    </MotionConfig>
   );
 }
 export function Results({ data }: { data: Hub }) {
@@ -475,7 +515,19 @@ export function Verify() {
     <div className="verify-grid">
       <div className="form-panel">
         <div className="panel-title">
-          <ShieldCheck size={21} />
+          <motion.span
+            key={busy ? "busy" : res ? (res.valid && !res.revoked && res.match !== false ? "ok" : "bad") : "idle"}
+            initial={{ scale: 0.72, rotate: -18, opacity: 0 }}
+            animate={{ scale: 1, rotate: 0, opacity: 1 }}
+            transition={{ type: "spring", stiffness: 460, damping: 22 }}
+            style={{ display: "inline-flex" }}
+          >
+            {res && res.valid && !res.revoked && res.match !== false ? (
+              <CheckCircle2 size={21} />
+            ) : (
+              <ShieldCheck size={21} />
+            )}
+          </motion.span>
           <h3>Certificate lookup</h3>
         </div>
         <p>Enter the verification ID supplied with your event certificate.</p>
@@ -486,8 +538,10 @@ export function Verify() {
             setErr("");
             setRes(null);
             try {
+              const normalizedCode = normalizeCertCode(code);
+              if (normalizedCode !== code) setCode(normalizedCode);
               const q=new URLSearchParams(location.hash.split('?')[1]||'');
-              const r=await api('certificates?code='+encodeURIComponent(code.trim())+(q.get('code')===code.trim()&&q.has('username')?'&username='+encodeURIComponent(q.get('username')||'invalid'):'')+(holderName.trim()?'&holder='+encodeURIComponent(holderName.trim()):''));
+              const r=await api('certificates?code='+encodeURIComponent(normalizedCode)+(q.get('code')===normalizedCode&&q.has('username')?'&username='+encodeURIComponent(q.get('username')||'invalid'):'')+(holderName.trim()?'&holder='+encodeURIComponent(holderName.trim()):''));
               let match = null;
               if (file && !r.pending) {
                 const bytes = await crypto.subtle.digest(
@@ -512,8 +566,12 @@ export function Verify() {
             <input
               required
               value={code}
-              maxLength={80}
-              placeholder="AR2-…"
+              maxLength={200}
+              placeholder="AR2-… (or paste full verify link)"
+              onBlur={() => {
+                const n = normalizeCertCode(code);
+                if (n && n !== code) setCode(n);
+              }}
               onChange={(e) => {
                 setCode(e.target.value);
                 setRes(null);

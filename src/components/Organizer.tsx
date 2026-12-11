@@ -2,17 +2,17 @@ import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import type { PortalUser } from "../lib/client";
 import {
   Plus,
-  LogOut,
-  FileBadge,
-  Search,
+  SignOut as LogOut,
+  Certificate as FileBadge,
+  MagnifyingGlass as Search,
   ShieldCheck,
   ArrowUpRight,
-  Edit3,
-  Trash2,
-  Download,
-} from "lucide-react";
+  PencilSimple as Edit3,
+  Trash as Trash2,
+  DownloadSimple as Download,
+} from "@phosphor-icons/react";
 import { api, downloadFile, signOut, msg, file64 } from "../lib/client";
-import type { Hub, Team, Post, Cert } from "../lib/client";
+import type { Hub, Team, Post, Cert, TeamEditScope } from "../lib/client";
 import { AuthForm, TeamForm } from "./Account";
 import { Load, ErrorLine, Modal, Empty } from "./UI";
 import { ParticipantDirectory, EventSettings } from './AdminTools';
@@ -21,7 +21,9 @@ import {BulkImport} from './BulkImport';
 import {BulkPassExport} from './BulkPassExport';
 import {AssignmentDesk} from './CertificateAssignments';
 import {TeamLogoControl} from './TeamLogoControl';
+import {TeamDeckControl} from './TeamDeckControl';
 import {LeaderboardAdmin} from './LeaderboardAdmin';
+import { LockKey as LockKeyhole, LockKeyOpen, UsersThree, Crown } from "@phosphor-icons/react";
 export function Organizer({
   data,
   user,
@@ -35,6 +37,7 @@ export function Organizer({
 }) {
   const [tab, setTab] = useState(standaloneScanner ? "Pass scanner" : "Participants"),
     [teams, setTeams] = useState<Team[]>([]),
+    [editScope, setEditScope] = useState<TeamEditScope>("none"),
     [certs, setCerts] = useState<Cert[]>([]),
     [loading, setLoading] = useState(true),
     [allowed, setAllowed] = useState(false),
@@ -42,6 +45,8 @@ export function Organizer({
     [note, setNote] = useState(""),
     [busy, setBusy] = useState(false),
     [query, setQuery] = useState(""),
+    [trackFilter, setTrackFilter] = useState("all"),
+    [statusFilter, setStatusFilter] = useState("all"),
     [editing, setEditing] = useState<Team | null>(null),
     [post, setPost] = useState<Post | "new" | null>(null),
     [award, setAward] = useState(false),
@@ -55,6 +60,7 @@ export function Organizer({
   const load = async () => {
     const [r, c] = await Promise.all([api("teams?all=1"), api("certificates?all=1")]);
     setTeams(r.teams);
+    setEditScope(r.team_edit_scope || "none");
     setCerts(c);
     setAllowed(r.staff);
   };
@@ -90,11 +96,53 @@ export function Organizer({
       setBusy(false);
     }
   };
+  const setAllTeamsEdit = (canEdit: boolean) => {
+    setTeams((prev) => prev.map((t) => ({ ...t, can_edit: canEdit })));
+    void mutate(
+      "teams",
+      "PUT",
+      { action: "bulk_permission", can_edit: canEdit },
+      () =>
+        setNote(
+          canEdit
+            ? `Enabled team detail editing for all ${teams.length} teams.`
+            : `Locked team detail editing for all ${teams.length} teams.`,
+        ),
+    );
+  };
+  const updateEditScope = (scope: TeamEditScope) => {
+    setEditScope(scope);
+    void mutate(
+      "teams",
+      "PUT",
+      { action: "edit_scope", scope },
+      () =>
+        setNote(
+          scope === "none"
+            ? "Team detail editing disabled for all participants and leaders."
+            : scope === "leader"
+              ? "Team detail editing restricted to team leaders on unlocked teams."
+              : "Team detail editing enabled for all participants on unlocked teams.",
+        ),
+    );
+  };
+  const enabledTeamsCount = teams.filter((t) => t.can_edit === true).length;
+  const lockedTeamsCount = teams.filter((t) => t.can_edit === false).length;
+  const allLocked = teams.length > 0 && lockedTeamsCount === teams.length;
+  const allEnabled = teams.length > 0 && enabledTeamsCount === teams.length;
+  const trackTitleById = useMemo(
+    () => new Map(data.tracks.map((tr) => [tr.id, tr.title])),
+    [data.tracks],
+  );
   const filtered = useMemo(() => {
     const q = deferredQuery.trim().toLowerCase();
-    if (!q) return teams;
-    return teams.filter((t) =>
-      (
+    const compactQ = q.replace(/[\s-]+/g, "");
+    return teams.filter((t) => {
+      if (trackFilter !== "all" && String(t.track_id) !== trackFilter) return false;
+      if (statusFilter !== "all" && t.status !== statusFilter) return false;
+      if (!q) return true;
+      const trackTitle = trackTitleById.get(t.track_id) || "";
+      const haystack = (
         t.team_code +
         " " +
         t.name +
@@ -103,12 +151,16 @@ export function Organizer({
         " " +
         t.email +
         " " +
+        trackTitle +
+        " " +
         t.members.map((m) => `${m.name} ${m.username || ""}`).join(" ")
-      )
-        .toLowerCase()
-        .includes(q),
-    );
-  }, [teams, deferredQuery]);
+      ).toLowerCase();
+      return (
+        haystack.includes(q) ||
+        t.team_code.toLowerCase().replace(/[\s-]+/g, "").includes(compactQ)
+      );
+    });
+  }, [teams, deferredQuery, trackFilter, statusFilter, trackTitleById]);
   if (!user) return <AuthForm organizer />;
   if (loading) return <Load />;
   if (!allowed)
@@ -154,22 +206,33 @@ export function Organizer({
         </button>
         </div>
       </div>
-      <div className="tab-bar">
-        {["Participants", "Teams", "Leaderboard", "Bulk passes", "Pass scanner", "Credential studio", "Bulk import", "Event settings", "Publishing", "Results", "Certificates"].map(
-          (x) => (
-            <button
-              key={x}
-              className={tab === x ? "selected" : ""}
-              onClick={() => {
-                setTab(x);
-                setError("");
-                setNote("");
-              }}
-            >
-              {x}
-            </button>
-          ),
-        )}
+      <div className="admin-tab-clusters" role="tablist" aria-label="Organizer sections">
+        {[
+          { label: "LIVE OPS", items: ["Pass scanner", "Leaderboard", "Participants", "Teams"] },
+          { label: "CREDENTIALS", items: ["Bulk passes", "Credential studio", "Certificates"] },
+          { label: "EVENT & CONTENT", items: ["Publishing", "Results", "Bulk import", "Event settings"] },
+        ].map((group) => (
+          <div className="admin-cluster" key={group.label}>
+            <span className="admin-cluster-label">{group.label}</span>
+            <div className="admin-cluster-tabs">
+              {group.items.map((x) => (
+                <button
+                  key={x}
+                  role="tab"
+                  aria-selected={tab === x}
+                  className={tab === x ? "selected" : ""}
+                  onClick={() => {
+                    setTab(x);
+                    setError("");
+                    setNote("");
+                  }}
+                >
+                  {x}
+                </button>
+              ))}
+            </div>
+          </div>
+        ))}
       </div>
       {problem}
       {note && (
@@ -179,17 +242,128 @@ export function Organizer({
       )}
       {tab==='Leaderboard'?<LeaderboardAdmin teams={teams} data={data} refresh={refresh}/>:tab==='Bulk passes'?<BulkPassExport teams={teams} studio={()=>setTab('Credential studio')}/>:tab==='Pass scanner'?<PassScanner teams={teams}/>:tab==='Credential studio'?<DesignStudio onAssign={()=>setTab('Certificates')}/>:tab==='Bulk import'?<BulkImport refresh={async()=>{await Promise.all([load(),refresh()])}}/>:tab==='Participants'?<ParticipantDirectory teams={teams} data={data} refresh={load}/>:tab==='Event settings'?<EventSettings info={data.event.info} refresh={refresh}/>:tab==='Teams' ? (
         <>
-          <label className="search">
-            <Search size={16} />
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search team, participant, or captain email"
-            />
-          </label>
+          <div className="admin-edit-bar">
+            <div className="admin-edit-bar-top">
+              <div>
+                <div className="eyebrow">TEAM DETAIL EDIT ACCESS</div>
+                <strong>Global &amp; role edit policy</strong>
+              </div>
+              <span className="badge">
+                {enabledTeamsCount}/{teams.length} TEAMS UNLOCKED · SCOPE:{" "}
+                {editScope === "none"
+                  ? "NONE"
+                  : editScope === "leader"
+                    ? "LEADER ONLY"
+                    : "ALL PARTICIPANTS"}
+              </span>
+            </div>
+            <div className="admin-edit-controls">
+              <div className="admin-edit-group">
+                <span className="admin-cluster-label">ALL TEAMS (1-CLICK)</span>
+                <div className="admin-edit-buttons">
+                  <button
+                    type="button"
+                    className={"btn" + (allLocked ? " is-active-lock" : "")}
+                    disabled={busy || !teams.length}
+                    onClick={() => setAllTeamsEdit(false)}
+                  >
+                    <LockKeyhole size={14} /> Lock all teams
+                  </button>
+                  <button
+                    type="button"
+                    className={"btn" + (allEnabled ? " is-active-open" : "")}
+                    disabled={busy || !teams.length}
+                    onClick={() => setAllTeamsEdit(true)}
+                  >
+                    <LockKeyOpen size={14} /> Enable all teams
+                  </button>
+                </div>
+              </div>
+              <div className="admin-edit-group">
+                <span className="admin-cluster-label">WHO CAN EDIT DETAILS</span>
+                <div className="admin-edit-buttons" role="group" aria-label="Team detail editor scope">
+                  <button
+                    type="button"
+                    className={"btn" + (editScope === "none" ? " is-active-lock" : "")}
+                    disabled={busy}
+                    onClick={() => updateEditScope("none")}
+                  >
+                    <LockKeyhole size={14} /> None
+                  </button>
+                  <button
+                    type="button"
+                    className={"btn" + (editScope === "leader" ? " is-active-open" : "")}
+                    disabled={busy}
+                    onClick={() => updateEditScope("leader")}
+                  >
+                    <Crown size={14} /> Only team leader
+                  </button>
+                  <button
+                    type="button"
+                    className={"btn" + (editScope === "all" ? " is-active-open" : "")}
+                    disabled={busy}
+                    onClick={() => updateEditScope("all")}
+                  >
+                    <UsersThree size={14} /> All participants
+                  </button>
+                </div>
+              </div>
+            </div>
+            {editScope === "none" && enabledTeamsCount > 0 && (
+              <p className="admin-edit-hint">
+                Editor scope is <b>None</b> — select <b>Only team leader</b> or{" "}
+                <b>All participants</b> to let unlocked teams edit details.
+              </p>
+            )}
+            {editScope !== "none" && lockedTeamsCount === teams.length && teams.length > 0 && (
+              <p className="admin-edit-hint">
+                All teams are currently locked — click <b>Enable all teams</b> or
+                unlock an individual team below to allow edits.
+              </p>
+            )}
+          </div>
+          <div className="admin-filters">
+            <label className="search">
+              <Search size={16} />
+              <input
+                aria-label="Search teams"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search team, participant, track, or email"
+              />
+            </label>
+            <select
+              aria-label="Filter teams by track"
+              value={trackFilter}
+              onChange={(e) => setTrackFilter(e.target.value)}
+            >
+              <option value="all">All tracks ({teams.length})</option>
+              {data.tracks.map((tr) => (
+                <option key={tr.id} value={String(tr.id)}>
+                  {tr.title} ({teams.filter((t) => t.track_id === tr.id).length})
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Filter teams by status"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+            >
+              <option value="all">All statuses</option>
+              {["Under review", "Shortlisted", "Not shortlisted", "Completed"].map(
+                (s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ),
+              )}
+            </select>
+          </div>
           {!filtered.length && (
             <Empty title="No matching teams">
-              Create a participant in the directory to provision a team workspace.
+              {teams.length
+                ? "Try another search, track filter, or status filter."
+                : "Create a participant in the directory to provision a team workspace."}
             </Empty>
           )}
           {filtered.map((t) => (
@@ -206,8 +380,8 @@ export function Organizer({
                     <b>{data.tracks.find((x) => x.id === t.track_id)?.title}</b>{" "}
                     — {t.project||'No proposal submitted.'}
                   </p>
-                  {t.deck&&<a
-                    href={t.deck}
+                  {(t.deck_file?.url || t.deck)&&<a
+                    href={t.deck_file?.url || t.deck}
                     target="_blank"
                     rel="noreferrer"
                     className="text-link"
@@ -226,6 +400,20 @@ export function Organizer({
                       x.user_id === t.user_id
                         ? { ...x, team_logo: nextLogo }
                         : x,
+                    ),
+                  );
+                }}
+              />
+              <TeamDeckControl
+                teamId={t.user_id}
+                teamName={t.name}
+                deckUrl={t.deck}
+                deckFile={t.deck_file}
+                canEdit
+                onUpdated={(patch) => {
+                  setTeams((prev) =>
+                    prev.map((x) =>
+                      x.user_id === t.user_id ? { ...x, ...patch } : x,
                     ),
                   );
                 }}
@@ -446,6 +634,11 @@ export function Organizer({
           data={data}
           team={editing}
           staff
+          onDeckUpdated={(patch) => {
+            setTeams((prev) =>
+              prev.map((x) => (x.user_id === editing.user_id ? { ...x, ...patch } : x)),
+            );
+          }}
           close={() => setEditing(null)}
           saved={load}
         />

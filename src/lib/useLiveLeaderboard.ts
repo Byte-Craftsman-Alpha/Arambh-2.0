@@ -1,15 +1,32 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createClient } from "@supabase/supabase-js";
 import { api, msg } from "./client";
-import type { LeaderboardEntry, LeaderboardPayload } from "./client";
+import type {
+  LeaderboardEntry,
+  LeaderboardPayload,
+  StageCallout,
+  StageState,
+  StageTeamDetail,
+} from "./client";
 
 export type LeaderboardDelta = {
   rankDelta: number; // positive = moved up in rank
   pointDelta: number;
 };
 
+const EMPTY_STAGE: StageState = {
+  currentTeamId: "",
+  nextTeamId: "",
+  stageNote: "",
+  updatedAt: null,
+};
+
 type BroadcastLeaderboard = {
   entries?: LeaderboardEntry[] | null;
+  stage?: StageState;
+  callout?: StageCallout | null;
+  currentTeam?: StageTeamDetail | null;
+  nextTeam?: StageTeamDetail | null;
   updatedAt?: string | null;
   revision?: string;
   locked?: boolean;
@@ -18,6 +35,18 @@ type BroadcastLeaderboard = {
 export function useLiveLeaderboard(initial?: LeaderboardPayload) {
   const [entries, setEntries] = useState<LeaderboardEntry[]>(
     () => initial?.entries || [],
+  );
+  const [stage, setStage] = useState<StageState>(
+    () => initial?.stage || EMPTY_STAGE,
+  );
+  const [callout, setCallout] = useState<StageCallout | null>(
+    () => initial?.callout || null,
+  );
+  const [currentTeam, setCurrentTeam] = useState<StageTeamDetail | null>(
+    () => initial?.currentTeam || null,
+  );
+  const [nextTeam, setNextTeam] = useState<StageTeamDetail | null>(
+    () => initial?.nextTeam || null,
   );
   const [updatedAt, setUpdatedAt] = useState<string | null>(
     () => initial?.updatedAt || null,
@@ -46,7 +75,16 @@ export function useLiveLeaderboard(initial?: LeaderboardPayload) {
       nextRevision: string,
       highlightChanges = true,
       nextLocked = false,
+      nextStage?: StageState,
+      nextCallout?: StageCallout | null,
+      nextCurrent?: StageTeamDetail | null,
+      nextUp?: StageTeamDetail | null,
     ) => {
+      if (nextStage !== undefined) setStage(nextStage);
+      if (nextCallout !== undefined) setCallout(nextCallout);
+      if (nextCurrent !== undefined) setCurrentTeam(nextCurrent);
+      if (nextUp !== undefined) setNextTeam(nextUp);
+
       const visibleEntries = nextLocked ? [] : nextEntries;
       if (nextRevision && nextRevision === revisionRef.current) {
         setLocked(nextLocked);
@@ -100,6 +138,10 @@ export function useLiveLeaderboard(initial?: LeaderboardPayload) {
           res.revision || "",
           highlightChanges,
           res.locked === true,
+          res.stage || EMPTY_STAGE,
+          res.callout ?? null,
+          res.currentTeam ?? null,
+          res.nextTeam ?? null,
         );
         setErr("");
       } catch (e) {
@@ -125,6 +167,10 @@ export function useLiveLeaderboard(initial?: LeaderboardPayload) {
         payload.revision || "",
         true,
         payload.locked === true,
+        payload.stage,
+        payload.callout,
+        payload.currentTeam,
+        payload.nextTeam,
       );
       setLoading(false);
       setErr("");
@@ -189,6 +235,10 @@ export function useLiveLeaderboard(initial?: LeaderboardPayload) {
             ev.revision || "",
             true,
             ev.locked === true,
+            ev.stage,
+            ev.callout,
+            ev.currentTeam,
+            ev.nextTeam,
           );
           setLoading(false);
           setErr("");
@@ -226,6 +276,10 @@ export function useLiveLeaderboard(initial?: LeaderboardPayload) {
   return {
     entries,
     locked,
+    stage,
+    callout,
+    currentTeam,
+    nextTeam,
     updatedAt,
     revision,
     loading,

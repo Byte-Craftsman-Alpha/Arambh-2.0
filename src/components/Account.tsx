@@ -1,17 +1,23 @@
 import { useEffect, useState } from "react";
 import {
   ArrowRight,
-  LogOut,
-  LockKeyhole,
-  UsersRound,
+  SignOut as LogOut,
+  LockKey as LockKeyhole,
+  UsersThree as UsersRound,
   ShieldCheck,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import { signIn, signOut, api, msg, go } from "../lib/client";
-import type { Hub, Team, PortalUser } from "../lib/client";
+import type { Hub, Team, PortalUser, DeckFile } from "../lib/client";
 import { Modal, ErrorLine, Load, External } from "./UI";
 import {ParticipantPass} from './CredentialDesk';
 import {CertificateWallet} from './CertificateAssignments';
 import {TeamLogoControl} from './TeamLogoControl';
+import {TeamDeckControl} from './TeamDeckControl';
+import {
+  formatDeckBytes,
+  normalizeHttpsUrl,
+  uploadPresentationFile,
+} from "../lib/presentationUpload";
 export function AuthForm({ organizer = false }: { organizer?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -47,7 +53,7 @@ export function AuthForm({ organizer = false }: { organizer?: boolean }) {
             setBusy(true);
             const d = new FormData(e.currentTarget);
             try {
-              await signIn(String(d.get('username')),String(d.get('password')));
+              await signIn(String(d.get('username')).trim(),String(d.get('password')));
             } catch (x) {
               setErr(msg(x));
             } finally {
@@ -99,16 +105,30 @@ export function TeamForm({
   close,
   saved,
   staff = false,
+  individual = false,
+  onDeckUpdated,
 }: {
   data: Hub;
   team: Team;
   close: () => void;
   saved: () => Promise<void>;
   staff?: boolean;
+  individual?: boolean;
+  onDeckUpdated?: (patch: { deck?: string; deck_file?: DeckFile | null }) => void;
 }) {
   const [step, setStep] = useState(0),
     [busy, setBusy] = useState(false),
+    [uploadPct, setUploadPct] = useState<number | null>(null),
+    [deckFile, setDeckFile] = useState<DeckFile | null>(team?.deck_file || null),
+    [deckMode, setDeckMode] = useState<"file" | "link">(
+      team?.deck_file ? "file" : team?.deck ? "link" : "file",
+    ),
     [error, setError] = useState("");
+  const rosterManaged = !staff && individual;
+  const steps = rosterManaged ? ["Team", "Proposal"] : ["Team", "Participants", "Proposal"];
+  const lastStep = steps.length - 1;
+  const isProposalStep = step === lastStep;
+  const isParticipantsStep = !rosterManaged && step === 1;
   const [form, setForm] = useState({
     name: team?.name || "",
     college: team?.college || "",
@@ -131,14 +151,15 @@ export function TeamForm({
     key: "name" | "college" | "project" | "deck" | "video",
     v: string,
   ) => setForm({ ...form, [key]: v });
+  const normalizeUrl = normalizeHttpsUrl;
   return (
     <Modal
       title="Edit team dossier"
-      label={"TEAM MANAGEMENT // STEP " + (step + 1) + " OF 3"}
+      label={"TEAM MANAGEMENT // STEP " + (step + 1) + " OF " + steps.length}
       close={close}
     >
       <div className="step-tabs">
-        {["Team", "Participants", "Proposal"].map((v, i) => (
+        {steps.map((v, i) => (
           <span key={v} className={i === step ? "active" : ""}>
             0{i + 1} {v}
           </span>
@@ -147,8 +168,17 @@ export function TeamForm({
       <form
         onSubmit={async (e) => {
           e.preventDefault();
-          if (step < 2) {
+          if (step < lastStep) {
             setStep(step + 1);
+            return;
+          }
+          if (deckMode === "file" && !deckFile) {
+            setError("Upload a PPT, PPTX, or PDF file, or switch to Presentation link.");
+            return;
+          }
+          const finalDeckUrl = deckMode === "link" ? normalizeUrl(form.deck) : "";
+          if (deckMode === "link" && !finalDeckUrl) {
+            setError("Enter a valid HTTPS presentation link, or switch to Upload PPT / PDF.");
             return;
           }
           setBusy(true);
@@ -156,6 +186,14 @@ export function TeamForm({
           try {
             await api("teams", "PUT", {
               ...form,
+              name: form.name.trim(),
+              college: form.college.trim(),
+              project: form.project.trim(),
+              deck: finalDeckUrl,
+              video: normalizeUrl(form.video),
+              ...(rosterManaged
+                ? {}
+                : { members: form.members.map((m) => ({ ...m, name: m.name.trim() })) }),
               user_id: team?.user_id,
             });
             await saved();
@@ -203,8 +241,13 @@ export function TeamForm({
                 ))}
               </select>
             </label>
+            {rosterManaged && (
+              <p className="small muted">
+                Squad members are managed by the event administrator.
+              </p>
+            )}
           </>
-        ) : step === 1 ? (
+        ) : isParticipantsStep ? (
           <>
             <p>
               Enter all five BTech students. The first participant is the team
@@ -261,24 +304,103 @@ export function TeamForm({
                 placeholder="What will you build, and who will it help?"
               />
             </label>
-            <label>
-              Presentation link
-              <input
-                type="url"
-                pattern="https://.+"
-                required
-                value={form.deck}
-                onChange={(e) => fld("deck", e.target.value)}
-                placeholder="https://…"
-              />
-              <small>Share a viewable PPT or PDF with up to five slides.</small>
-            </label>
+            <div className="deck-mode-switch" role="tablist" aria-label="Presentation submission method">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={deckMode === "file"}
+                className={"btn" + (deckMode === "file" ? " is-mode-active" : "")}
+                disabled={busy || uploadPct !== null}
+                onClick={() => {
+                  setDeckMode("file");
+                  setError("");
+                }}
+              >
+                Upload PPT / PDF
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={deckMode === "link"}
+                className={"btn" + (deckMode === "link" ? " is-mode-active" : "")}
+                disabled={busy || uploadPct !== null}
+                onClick={() => {
+                  setDeckMode("link");
+                  setError("");
+                }}
+              >
+                Use presentation link
+              </button>
+            </div>
+            {deckMode === "file" ? (
+              <div className="deck-inline-upload">
+                <div className="deck-inline-upload-row">
+                  <div>
+                    <span className="mini">PRESENTATION FILE (MAX 100 MB · PPT, PPTX, PDF)</span>
+                    <small className="muted">
+                      {deckFile
+                        ? `${deckFile.filename} (${formatDeckBytes(deckFile.size)})`
+                        : "Select a .ppt, .pptx, or .pdf presentation file."}
+                    </small>
+                  </div>
+                  <label className="btn upload-control">
+                    {uploadPct !== null
+                      ? `Uploading ${uploadPct}%`
+                      : deckFile
+                        ? "Change PPT / PDF"
+                        : "Upload PPT / PDF"}
+                    <input
+                      type="file"
+                      accept=".ppt,.pptx,.pdf,application/pdf,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation"
+                      disabled={busy || uploadPct !== null}
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = "";
+                        if (!file) return;
+                        setError("");
+                        setUploadPct(0);
+                        try {
+                          const uploaded = await uploadPresentationFile(team.user_id, file, setUploadPct);
+                          setDeckFile(uploaded);
+                          fld("deck", "");
+                          onDeckUpdated?.({ deck: "", deck_file: uploaded });
+                        } catch (err) {
+                          setError(msg(err));
+                        } finally {
+                          setUploadPct(null);
+                        }
+                      }}
+                    />
+                  </label>
+                </div>
+                {uploadPct !== null && (
+                  <div className="deck-progress" role="progressbar" aria-valuenow={uploadPct} aria-valuemin={0} aria-valuemax={100}>
+                    <span style={{ width: `${uploadPct}%` }} />
+                  </div>
+                )}
+              </div>
+            ) : (
+              <label>
+                Presentation link
+                <input
+                  type="url"
+                  pattern="https://.+"
+                  required
+                  value={form.deck}
+                  onBlur={(e) => fld("deck", normalizeUrl(e.target.value))}
+                  onChange={(e) => fld("deck", e.target.value)}
+                  placeholder="https://…"
+                />
+                <small>Share a viewable PPT or PDF link (HTTPS). Replaces any uploaded file.</small>
+              </label>
+            )}
             <label>
               Concept video link <small>OPTIONAL</small>
               <input
                 type="url"
                 pattern="https://.+"
                 value={form.video}
+                onBlur={(e) => fld("video", normalizeUrl(e.target.value))}
                 onChange={(e) => fld("video", e.target.value)}
                 placeholder="https://…"
               />
@@ -349,7 +471,7 @@ export function TeamForm({
             </button>
           )}
           <button className="btn primary" disabled={busy}>
-            {busy ? "Saving…" : step === 2 ? "Save team dossier" : "Continue"}{" "}
+            {busy ? "Saving…" : isProposalStep ? "Save team dossier" : "Continue"}{" "}
             <ArrowRight size={15} />
           </button>
         </div>
@@ -384,7 +506,11 @@ export function Portal({ data, user }: { data: Hub; user: PortalUser | null }) {
   if (loading) return <Load />;
   const t = teams[0];
   const isLeader = !user.demo && Boolean(t && (t.is_leader ?? !user.individual));
-  const canModifyTeam = isLeader && Boolean(t?.can_modify);
+  const canModifyTeam = !user.demo && Boolean(t?.can_modify);
+  const editLockReason =
+    t?.edit_scope === "leader" && !isLeader && t?.team_unlocked !== false
+      ? "Only team leader can edit"
+      : "Editing locked by organizer";
   return (
     <>
       <div className="account-bar">
@@ -452,16 +578,16 @@ export function Portal({ data, user }: { data: Hub; user: PortalUser | null }) {
                     </div>
                   ))}
                 </div>
-                {!user.demo && (isLeader || Boolean(t.team_logo)) && (
+                {!user.demo && (canModifyTeam || isLeader || Boolean(t.team_logo)) && (
                   <TeamLogoControl
                     teamId={t.user_id}
                     teamName={t.name}
                     logoUrl={t.team_logo}
                     canEdit={canModifyTeam}
                     lockNote={
-                      isLeader
-                        ? "Team detail modification is not enabled by the organizer."
-                        : "Only the team leader can change the team logo."
+                      t.edit_scope === "leader" && !isLeader && t.team_unlocked !== false
+                        ? "Only the team leader can change the team logo."
+                        : "Team detail modification is locked by the organizer."
                     }
                     onUpdated={(nextLogo) => {
                       setTeams((prev) =>
@@ -474,16 +600,39 @@ export function Portal({ data, user }: { data: Hub; user: PortalUser | null }) {
                     }}
                   />
                 )}
+                {!user.demo && (
+                  <TeamDeckControl
+                    teamId={t.user_id}
+                    teamName={t.name}
+                    deckUrl={t.deck}
+                    deckFile={t.deck_file}
+                    canEdit={canModifyTeam}
+                    lockNote={
+                      t.edit_scope === "leader" && !isLeader && t.team_unlocked !== false
+                        ? "Only the team leader can upload or change the presentation."
+                        : "Presentation upload and modification are locked by the organizer."
+                    }
+                    onUpdated={(patch) => {
+                      setTeams((prev) =>
+                        prev.map((x) =>
+                          x.user_id === t.user_id ? { ...x, ...patch } : x,
+                        ),
+                      );
+                    }}
+                  />
+                )}
                 <div className="actions">
-                  {!user.demo && !user.individual && t.can_edit !== false && (
+                  {!user.demo && canModifyTeam && (
                     <button className="btn primary" onClick={() => setEdit(true)}>
                       Edit dossier
                     </button>
                   )}
-                  {!user.demo && !user.individual && t.can_edit === false && (
-                    <span className="badge">Editing locked by organizer</span>
+                  {!user.demo && !canModifyTeam && (
+                    <span className="badge">{editLockReason}</span>
                   )}
-                  {t.deck&&<External href={t.deck}>Presentation</External>}
+                  {(t.deck_file?.url || t.deck) && (
+                    <External href={t.deck_file?.url || t.deck}>View presentation</External>
+                  )}
                   {t.video && <External href={t.video}>Concept video</External>}
                   {!user.demo&&!user.individual&&<button
                     className="text-link muted"
@@ -508,6 +657,12 @@ export function Portal({ data, user }: { data: Hub; user: PortalUser | null }) {
         <TeamForm
           data={data}
           team={t}
+          individual={user.individual}
+          onDeckUpdated={(patch) => {
+            setTeams((prev) =>
+              prev.map((x) => (x.user_id === t.user_id ? { ...x, ...patch } : x)),
+            );
+          }}
           saved={load}
           close={() => setEdit(false)}
         />

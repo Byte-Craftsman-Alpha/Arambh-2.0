@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { KeyRound } from "lucide-react";
+import { Key as KeyRound } from "@phosphor-icons/react";
 import { api, msg, sessionChanged } from "../lib/client";
 import { Modal, ErrorLine } from "./UI";
 export function PasswordControl() {

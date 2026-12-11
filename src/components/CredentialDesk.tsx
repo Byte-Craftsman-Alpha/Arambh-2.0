@@ -1,26 +1,26 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ScanLine,
+  Scan as ScanLine,
   ShieldCheck,
-  Download,
+  DownloadSimple as Download,
   Camera,
-  Upload,
-  LockKeyhole,
-  RefreshCw,
-  Save,
+  UploadSimple as Upload,
+  LockKey as LockKeyhole,
+  ArrowsClockwise as RefreshCw,
+  FloppyDisk as Save,
   Palette,
-  FileBadge,
+  Certificate as FileBadge,
   Ticket,
   SlidersHorizontal,
   Check,
-  CheckCheck,
-  Search,
-  Maximize2,
-  RotateCcw,
-  UsersRound,
+  Checks as CheckCheck,
+  MagnifyingGlass as Search,
+  ArrowsOut as Maximize2,
+  ArrowCounterClockwise as RotateCcw,
+  UsersThree as UsersRound,
   Plus,
-  Trash2,
-} from "lucide-react";
+  Trash as Trash2,
+} from "@phosphor-icons/react";
 import { api, downloadFile, go, msg } from "../lib/client";
 import type { Team } from "../lib/client";
 import {
@@ -1196,6 +1196,9 @@ const BUILTIN_KEYS: LayerKey[] = ["name", "team", "teamId", "username", "award"]
 export function DesignStudio({ onAssign }: { onAssign: () => void }) {
   const [data, setData] = useState<StudioData | null>(null),
     [kind, setKind] = useState<DesignKind>("pass"),
+    [certBadge, setCertBadge] = useState<
+      "participation" | "first_place" | "second_place" | "third_place"
+    >("participation"),
     [draft, setDraft] = useState<Layout | null>(null),
     [layer, setLayer] = useState<SelectableLayer>("footer"),
     [guides, setGuides] = useState(true),
@@ -1283,10 +1286,10 @@ export function DesignStudio({ onAssign }: { onAssign: () => void }) {
   };
   const defaultLogoBox = () =>
     draft.logo || {
-      x: kind === "pass" ? 820 : 1454,
-      y: kind === "pass" ? 54 : 120,
-      size: kind === "pass" ? 136 : 180,
-      visible: false,
+      x: kind === "pass" ? 820 : 100,
+      y: kind === "pass" ? 54 : 530,
+      size: kind === "pass" ? 136 : 148,
+      visible: kind === "certificate",
     };
   const customSelected = customFields.find((c) => c.id === layer) || null;
   const getTextField = (l: SelectableLayer): Field | null => {
@@ -1519,6 +1522,33 @@ export function DesignStudio({ onAssign }: { onAssign: () => void }) {
       </div>
       <div className="studio-layout">
         <div className="studio-stage">
+          {kind === "certificate" && !draft.custom && (
+            <div className="studio-chip-row" style={{ marginBottom: 10 }}>
+              {[
+                { id: "participation", label: "Participation badge" },
+                { id: "first_place", label: "1st Place badge" },
+                { id: "second_place", label: "2nd Place badge" },
+                { id: "third_place", label: "3rd Place badge" },
+              ].map((b) => (
+                <button
+                  key={b.id}
+                  type="button"
+                  className={`chip-btn ${certBadge === b.id ? "selected" : ""}`}
+                  onClick={() =>
+                    setCertBadge(
+                      b.id as
+                        | "participation"
+                        | "first_place"
+                        | "second_place"
+                        | "third_place",
+                    )
+                  }
+                >
+                  {b.label}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="studio-meta">
             <span>
               {kind === "pass"
@@ -1532,7 +1562,21 @@ export function DesignStudio({ onAssign }: { onAssign: () => void }) {
           </div>
           <div className="studio-canvas-wrap" ref={stageRef}>
             <Artwork
-              layout={draft}
+              layout={
+                kind === "certificate" && !draft.custom
+                  ? {
+                      ...draft,
+                      background:
+                        certBadge === "first_place"
+                          ? "/art/certificate-1st.jpg?print=4"
+                          : certBadge === "second_place"
+                            ? "/art/certificate-2nd.jpg?print=4"
+                            : certBadge === "third_place"
+                              ? "/art/certificate-3rd.jpg?print=4"
+                              : draft.background,
+                    }
+                  : draft
+              }
               person={data.sample}
               title={
                 kind === "pass"
@@ -2004,7 +2048,7 @@ export function DesignStudio({ onAssign }: { onAssign: () => void }) {
                   ? { label: "CR80 / PVC", widthMm: 85.6, heightMm: 53.98 }
                   : { label: "A4 landscape", widthMm: 297, heightMm: 210 };
               restored.custom = false;
-              restored.background = "/art/" + kind + "-template.jpg?print=3";
+              restored.background = "/art/" + kind + "-template.jpg?print=4";
               setImage("");
               setReset(true);
               setDraft(restored);
