@@ -79,7 +79,13 @@ export default async function handler(req, res) {
 
       const teams = teamsRaw
         .map((raw) =>
-          formatScreenTeam(raw, passByOwner, logoRevs, leaderboardDoc.entries, deckRevs),
+          formatScreenTeam(
+            raw,
+            passByOwner,
+            logoRevs,
+            leaderboardDoc.locked ? [] : leaderboardDoc.entries,
+            deckRevs,
+          ),
         )
         .sort((a, b) => a.teamCode.localeCompare(b.teamCode));
 
@@ -157,8 +163,8 @@ export default async function handler(req, res) {
           checkedInCount: 0,
           totalMembers: 0,
           latestCheckinAt: null,
-          points: entry.points,
-          rank: entry.rank,
+          points: leaderboardDoc.locked ? null : entry.points,
+          rank: leaderboardDoc.locked ? null : entry.rank,
         };
       };
 
@@ -174,8 +180,9 @@ export default async function handler(req, res) {
         teams,
         recentCheckins: recentCheckins.slice(0, 20),
         results: podium,
-        leaderboard: leaderboardDoc.entries,
+        leaderboard: leaderboardDoc.locked ? [] : leaderboardDoc.entries,
         leaderboardUpdatedAt: leaderboardDoc.updatedAt,
+        leaderboardLocked: leaderboardDoc.locked === true,
         leaderboardRevision: leaderboardDoc.revision || "",
         stage,
         callout: leaderboardDoc.callout || null,

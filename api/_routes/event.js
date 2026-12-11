@@ -25,6 +25,7 @@ export default async function handler(req, res) {
         nextTeam: null,
         updatedAt: null,
         revision: "",
+        locked: false,
         realtime: {
           url: process.env.NEXT_PUBLIC_SUPABASE_URL || "",
           key: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "",
@@ -52,11 +53,7 @@ export default async function handler(req, res) {
       results: podium,
       leaderboard,
     };
-    // Coalesce public event reads at the CDN; all signed-in reads and writes stay fresh.
-    if(!req.headers.cookie&&!req.headers.authorization){
-      res.setHeader('Cache-Control','public, max-age=0, must-revalidate');
-      res.setHeader('Vercel-CDN-Cache-Control','public, s-maxage=30, stale-while-revalidate=30');
-    }
+    res.setHeader("Cache-Control", "no-store, max-age=0");
     return res.json(publicView);
   } catch (e) {
     done(res, e);

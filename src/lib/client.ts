@@ -183,6 +183,7 @@ export type LeaderboardPayload = {
   nextTeam?: StageTeamDetail | null;
   updatedAt: string | null;
   revision: string;
+  locked?: boolean;
   realtime?: LeaderboardRealtimeConfig;
 };
 export function notifyLeaderboardUpdate(payload: LeaderboardPayload) {

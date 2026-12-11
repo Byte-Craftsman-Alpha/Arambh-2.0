@@ -51,6 +51,10 @@ export function normalizeCallout(raw) {
   };
 }
 
+function withoutStageScore(team) {
+  return team ? { ...team, points: null, rank: null } : null;
+}
+
 export function roundPoints(value) {
   return Math.round(value * 100) / 100;
 }
@@ -159,6 +163,7 @@ export async function readLeaderboardDoc() {
       callout: null,
       revision: "",
       updatedAt: null,
+      locked: false,
     };
   }
   const saved = open(row.payload, LEADERBOARD_CONTEXT);
@@ -169,6 +174,7 @@ export async function readLeaderboardDoc() {
     callout: normalizeCallout(saved?.callout),
     revision: row.revision || "",
     updatedAt: saved?.updatedAt || null,
+    locked: saved?.locked === true,
   };
 }
 
@@ -179,13 +185,18 @@ export async function getPublicLeaderboard() {
     nextTeam: null,
   }));
   return {
-    entries: doc.entries,
+    entries: doc.locked ? [] : doc.entries,
     stage: doc.stage,
     callout: doc.callout,
-    currentTeam: resolved.currentTeam,
-    nextTeam: resolved.nextTeam,
+    currentTeam: doc.locked
+      ? withoutStageScore(resolved.currentTeam)
+      : resolved.currentTeam,
+    nextTeam: doc.locked
+      ? withoutStageScore(resolved.nextTeam)
+      : resolved.nextTeam,
     updatedAt: doc.updatedAt,
     revision: doc.revision,
+    locked: doc.locked,
     realtime: {
       url: process.env.NEXT_PUBLIC_SUPABASE_URL || "",
       key: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "",
@@ -199,10 +210,7 @@ export async function mutateLeaderboard(mutator) {
     const current = await readLeaderboardDoc();
     const result = mutator(
       current.entries.map((e) => ({ ...e })),
-      {
-        stage: { ...current.stage },
-        callout: current.callout ? { ...current.callout } : null,
-      },
+      current,
     );
     const nextEntries = rankLeaderboard(
       result.entries !== undefined ? result.entries : current.entries,
@@ -217,6 +225,8 @@ export async function mutateLeaderboard(mutator) {
       result.callout !== undefined
         ? normalizeCallout(result.callout)
         : current.callout;
+    const locked =
+      typeof result.locked === "boolean" ? result.locked : current.locked;
 
     const now = new Date().toISOString();
     const nextRevision = randomUUID();
@@ -226,6 +236,7 @@ export async function mutateLeaderboard(mutator) {
         stage: nextStage,
         callout: nextCallout,
         updatedAt: now,
+        locked,
       },
       LEADERBOARD_CONTEXT,
     );
@@ -263,11 +274,16 @@ export async function mutateLeaderboard(mutator) {
     const wsPayload = {
       updatedAt: now,
       revision: nextRevision,
-      entries: nextEntries,
+      locked,
+      entries: locked ? [] : nextEntries,
       stage: nextStage,
       callout: nextCallout,
-      currentTeam: resolved.currentTeam,
-      nextTeam: resolved.nextTeam,
+      currentTeam: locked
+        ? withoutStageScore(resolved.currentTeam)
+        : resolved.currentTeam,
+      nextTeam: locked
+        ? withoutStageScore(resolved.nextTeam)
+        : resolved.nextTeam,
     };
     const serializedSize = Buffer.byteLength(JSON.stringify(wsPayload));
     await broadcastScreenEvent(
@@ -277,6 +293,7 @@ export async function mutateLeaderboard(mutator) {
         : {
             updatedAt: now,
             revision: nextRevision,
+            locked,
             entries: null,
             stage: nextStage,
             callout: nextCallout,
@@ -287,10 +304,15 @@ export async function mutateLeaderboard(mutator) {
       entries: nextEntries,
       stage: nextStage,
       callout: nextCallout,
-      currentTeam: resolved.currentTeam,
-      nextTeam: resolved.nextTeam,
+      currentTeam: locked
+        ? withoutStageScore(resolved.currentTeam)
+        : resolved.currentTeam,
+      nextTeam: locked
+        ? withoutStageScore(resolved.nextTeam)
+        : resolved.nextTeam,
       updatedAt: now,
       revision: nextRevision,
+      locked,
       entry: result.entry
         ? nextEntries.find((x) => x.id === result.entry.id) || result.entry
         : null,

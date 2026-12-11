@@ -44,13 +44,16 @@ export function LiveLeaderboard({
   initial,
   tracks = [],
   compact = false,
+  onLockChange,
 }: {
   initial?: LeaderboardPayload;
   tracks?: Track[];
   compact?: boolean;
+  onLockChange?: (locked: boolean) => void;
 }) {
   const {
     entries,
+    locked,
     stage,
     callout,
     currentTeam,
@@ -163,6 +166,9 @@ export function LiveLeaderboard({
     [entries, scored.length],
   );
   const maxPoints = scored.length > 0 ? scored[0].points : 0;
+
+  useEffect(() => onLockChange?.(locked), [locked, onLockChange]);
+  if (locked) return null;
 
   return (
     <MotionConfig reducedMotion="user">
